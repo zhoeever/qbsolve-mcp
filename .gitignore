@@ -1,0 +1,4 @@
+qbsolve
+*.o
+__pycache__/
+*.log
