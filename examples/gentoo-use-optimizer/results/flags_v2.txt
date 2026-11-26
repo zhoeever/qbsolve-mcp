@@ -1,0 +1,7 @@
+app-emulation/qemu|pin-upstream-blobs
+app-emulation/qemu|qemu_softmmu_targets_x86_64
+dev-qt/qtbase|nls
+sys-boot/grub|branding
+sys-boot/grub|themes
+www-client/firefox|system-av1
+www-client/firefox|system-icu

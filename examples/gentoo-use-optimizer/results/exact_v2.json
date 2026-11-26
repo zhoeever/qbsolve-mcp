@@ -1,0 +1,42 @@
+{
+ "G": 66949,
+ "flags": [
+  "app-emulation/qemu|pin-upstream-blobs",
+  "app-emulation/qemu|qemu_softmmu_targets_x86_64",
+  "dev-qt/qtbase|nls",
+  "sys-boot/grub|branding",
+  "sys-boot/grub|themes",
+  "www-client/firefox|system-av1",
+  "www-client/firefox|system-icu"
+ ],
+ "freed": [
+  [
+   "sys-firmware/edk2-bin",
+   19411412
+  ],
+  [
+   "sys-firmware/ipxe",
+   597109
+  ],
+  [
+   "sys-firmware/seabios-bin",
+   497664
+  ],
+  [
+   "dev-qt/qttranslations",
+   16427216
+  ],
+  [
+   "sys-boot/grub-themes-gentoo",
+   15204298
+  ],
+  [
+   "media-libs/libaom",
+   7279171
+  ],
+  [
+   "dev-libs/icu",
+   46344444
+  ]
+ ]
+}

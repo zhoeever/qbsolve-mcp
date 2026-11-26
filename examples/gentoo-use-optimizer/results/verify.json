@@ -1,0 +1,12 @@
+{
+ "rev_check": {
+  "sys-firmware/edk2-bin": [],
+  "sys-firmware/ipxe": [],
+  "sys-firmware/seabios-bin": [],
+  "dev-qt/qttranslations": [],
+  "sys-boot/grub-themes-gentoo": [],
+  "media-libs/libaom": [],
+  "dev-libs/icu": []
+ },
+ "fake": []
+}

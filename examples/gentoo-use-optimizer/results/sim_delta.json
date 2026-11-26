@@ -1,0 +1,37 @@
+{
+ "added": [
+  [
+   "dev-libs/icu",
+   46344444
+  ],
+  [
+   "dev-qt/qttranslations",
+   16427216
+  ],
+  [
+   "media-libs/libaom",
+   7279171
+  ],
+  [
+   "sys-boot/grub-themes-gentoo",
+   15204298
+  ],
+  [
+   "sys-firmware/edk2-bin",
+   19411412
+  ],
+  [
+   "sys-firmware/ipxe",
+   597109
+  ],
+  [
+   "sys-firmware/seabios-bin",
+   497664
+  ]
+ ],
+ "added_mib": 100.86184883117676,
+ "base_n": 251,
+ "base_mib": 2099.161639213562,
+ "new_n": 258,
+ "new_mib": 2200.0234880447388
+}

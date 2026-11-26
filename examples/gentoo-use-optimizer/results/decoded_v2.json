@@ -1,0 +1,134 @@
+{
+ "best": {
+  "name": "qb_solve best (rank 1)",
+  "E": -131748.25,
+  "G_model": 66949.0,
+  "G_true": 66949,
+  "ok": true,
+  "flags": [
+   "app-emulation/qemu|pin-upstream-blobs",
+   "app-emulation/qemu|qemu_softmmu_targets_x86_64",
+   "dev-qt/qtbase|nls",
+   "sys-boot/grub|branding",
+   "sys-boot/grub|themes",
+   "www-client/firefox|system-av1",
+   "www-client/firefox|system-icu"
+  ],
+  "freed": [
+   "dev-libs/icu",
+   "sys-firmware/edk2-bin",
+   "dev-qt/qttranslations",
+   "sys-boot/grub-themes-gentoo",
+   "media-libs/libaom",
+   "sys-firmware/ipxe",
+   "sys-firmware/seabios-bin"
+  ],
+  "freed_mib": 100.86184883117676
+ },
+ "rank2": {
+  "name": "qb_solve rank 2 (delta=486, H=1)",
+  "E": -131262.25,
+  "G_model": 66463.0,
+  "G_true": 66949,
+  "ok": false,
+  "flags": [
+   "app-emulation/qemu|pin-upstream-blobs",
+   "app-emulation/qemu|qemu_softmmu_targets_x86_64",
+   "dev-qt/qtbase|nls",
+   "sys-boot/grub|branding",
+   "sys-boot/grub|themes",
+   "www-client/firefox|system-av1",
+   "www-client/firefox|system-icu"
+  ],
+  "freed": [
+   "dev-libs/icu",
+   "sys-firmware/edk2-bin",
+   "dev-qt/qttranslations",
+   "sys-boot/grub-themes-gentoo",
+   "media-libs/libaom",
+   "sys-firmware/ipxe",
+   "sys-firmware/seabios-bin"
+  ],
+  "freed_mib": 100.86184883117676
+ },
+ "rank3": {
+  "name": "qb_solve rank 3 (delta=583, H=1)",
+  "E": -131165.25,
+  "G_model": 66366.0,
+  "G_true": 66949,
+  "ok": false,
+  "flags": [
+   "app-emulation/qemu|pin-upstream-blobs",
+   "app-emulation/qemu|qemu_softmmu_targets_x86_64",
+   "dev-qt/qtbase|nls",
+   "sys-boot/grub|branding",
+   "sys-boot/grub|themes",
+   "www-client/firefox|system-av1",
+   "www-client/firefox|system-icu"
+  ],
+  "freed": [
+   "dev-libs/icu",
+   "sys-firmware/edk2-bin",
+   "dev-qt/qttranslations",
+   "sys-boot/grub-themes-gentoo",
+   "media-libs/libaom",
+   "sys-firmware/ipxe",
+   "sys-firmware/seabios-bin"
+  ],
+  "freed_mib": 100.86184883117676
+ },
+ "rank4": {
+  "name": "qb_solve rank 4 (delta=598, H=1)",
+  "E": -131150.25,
+  "G_model": 66351.0,
+  "G_true": 66351,
+  "ok": true,
+  "flags": [
+   "app-emulation/qemu|pin-upstream-blobs",
+   "app-emulation/qemu|qemu_softmmu_targets_x86_64",
+   "dev-qt/qtbase|nls",
+   "sys-boot/grub|branding",
+   "sys-boot/grub|themes",
+   "www-client/firefox|system-av1",
+   "www-client/firefox|system-icu",
+   "www-client/firefox|system-libvpx"
+  ],
+  "freed": [
+   "dev-libs/icu",
+   "sys-firmware/edk2-bin",
+   "dev-qt/qttranslations",
+   "sys-boot/grub-themes-gentoo",
+   "media-libs/libaom",
+   "media-libs/libvpx",
+   "sys-firmware/ipxe",
+   "sys-firmware/seabios-bin"
+  ],
+  "freed_mib": 105.27786540985107
+ },
+ "rank5": {
+  "name": "qb_solve rank 5 (delta=1069, H=2)",
+  "E": -130679.25,
+  "G_model": 65880.0,
+  "G_true": 66949,
+  "ok": false,
+  "flags": [
+   "app-emulation/qemu|pin-upstream-blobs",
+   "app-emulation/qemu|qemu_softmmu_targets_x86_64",
+   "dev-qt/qtbase|nls",
+   "sys-boot/grub|branding",
+   "sys-boot/grub|themes",
+   "www-client/firefox|system-av1",
+   "www-client/firefox|system-icu"
+  ],
+  "freed": [
+   "dev-libs/icu",
+   "sys-firmware/edk2-bin",
+   "dev-qt/qttranslations",
+   "sys-boot/grub-themes-gentoo",
+   "media-libs/libaom",
+   "sys-firmware/ipxe",
+   "sys-firmware/seabios-bin"
+  ],
+  "freed_mib": 100.86184883117676
+ }
+}

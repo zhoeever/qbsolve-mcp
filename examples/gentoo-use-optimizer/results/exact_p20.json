@@ -1,0 +1,12 @@
+{
+ "G": 24778,
+ "flags": [
+  "www-client/firefox|system-icu"
+ ],
+ "freed": [
+  [
+   "dev-libs/icu",
+   46344444
+  ]
+ ]
+}
