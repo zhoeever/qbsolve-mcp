@@ -34,7 +34,9 @@ of the winner, independently of the solver:
 python3 - <<'PY'
 import json
 t = json.load(open("results/qb_in_p24.json")); o = json.load(open("results/solver_p24.json"))
-bs = o["best_solution"]; s = [int(x) for x in (bs if isinstance(bs, list) else bs)]
+bs = o["best_solution"]
+# two legal shapes: array of +/-1 up to n=256, compact "+/-" string above it (want_solutions:true forces the array)
+s = [1 if c == '+' else -1 for c in bs] if isinstance(bs, str) else [int(x) for x in bs]
 E = sum(t["h"][i] * s[i] for i in range(t["n"])) + sum(w * s[u] * s[v] for u, v, w in t["edges"])
 print(E, o["best_energy"], abs(E - o["best_energy"]) < 1e-6)     # -72150.0 -72150 True
 PY

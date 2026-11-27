@@ -98,7 +98,11 @@ def main():
     if abs(delta) != abs(ans["objective_value"]): ok = False; print("FAIL: objective_value != |sum a s|")
     if ans["gap_to_optimum"] != 0 or ans["optimum_attained"] is not True: ok = False; print("FAIL: gap/attained")
     # does the agent's solution equal the solver's solution on the same seed?
-    same = sum(1 for x, y in zip(sol, d["best_solution"]) if x != y)
+    # the solver returns '+/-' strings once n > 256, so compare mapped vectors: zipping an int
+    # array against a string would count every position as different and print Hamming = n.
+    def vec(v):
+        return [1 if c == '+' else -1 for c in v] if isinstance(v, str) else [int(x) for x in v]
+    same = sum(1 for x, y in zip(vec(sol), vec(d["best_solution"])) if x != y)
     print(f"Hamming(agent vs solver, seed 2024) = {same}")
     gp = int(round(d["greedy_energy"]))
     print(f"greedy (same instance): {gp}  gap to the optimum = {gp + sum_a2}")

@@ -21,6 +21,11 @@ make test
 ```bash
 echo '{"n": 4, "h": [-1, -1, 1, 1], "edges": [[0, 1, 2], [2, 3, 2]], "budget_ms": 100}' | ./qbsolve --json
 ```
+`best_solution` comes back in two legal shapes: an array of `n` ints while `n <= 256`, and a compact
+`"+"/"-"` string of length `n` above it (`./qbsolve jsonschema` states `array<±1> or string '+/-'`,
+with `solution_format: array|string`; the switch is `as_array = want_solutions || n <= 256`). Pass
+`"want_solutions": true` to always get arrays. Any script consuming a large run must map
+`'+' → +1`, `'-' → -1` rather than feed characters to `int()`.
 
 ### Connect to Goose / Claude Code (MCP)
 Start the MCP server over `stdio`:

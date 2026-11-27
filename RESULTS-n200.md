@@ -126,6 +126,27 @@ Non-triviality control (bipartite MaxCut): the "all +1" configuration gives E = 
    and a non-zero exit instead of a traceback (`heads[None]` on an artifact without chunk blocks),
    and the rendered digest artifacts are git-ignored, so the example ships its scripts and the
    synthetic `results/` but never a machine's conversation text.
+9. **The helper scripts only understood one of the two legal output shapes.** `qbsolve` returns
+   `best_solution` as an int array up to `n=256` and as a compact `"+"/"-"` string above it
+   (`as_array = want_solutions || n <= 256`; the schema calls it `array|string`). Every consumer
+   assumed the array: `tools/certcheck.py` died with `ValueError: invalid literal for int(): '+'`,
+   so the release gate crashed on the recipe's own recommended big test (m=3000 edges is `n=1000`),
+   and it crashed *again* one line later on `solutions[]`, which carries the same strings when
+   `top_k > 1`. `tools/verify_e2e.py` was worse than crashing — zipping an int array against a
+   string counts every position as different, so it would have printed `Hamming = n` as a verdict.
+   All three now map `'+' → +1 / '-' → -1` through one helper that raises on any other character
+   instead of silently reading it as `-1`; verified at `n=256`, `n=257`, `n=1000` (both kinds), with
+   `want_solutions:true`, and by tampering: a corrupted `x` character fails cleanly, and flipping one
+   spin against the claimed energy is caught by the external recomputation.
+10. **`certcheck.py` was unrunnable as a batch gate**: `all(check(p) for p in paths)` short-circuited,
+    so one bad file hid the rest, and the failure line for a refused task (`ok:false`) printed no
+    path at all — in a multi-file run you could not tell which file had failed. It now visits every
+    file and prefixes each FAIL with its path.
+11. **Generator limits, hit while testing and worth stating**: `gen.kind=partition` requires
+    `3 ≤ n ≤ 2000` (dense graph) and `maxval ∈ [2, 2896]`; `gen.kind=bipartite` requires `4 ≤ n ≤ 5000`;
+    `n` is always required at the top level even in gen mode, and it is the *total* vertex count —
+    `m` in the bipartite generator is the **edge** count, not a side size. All of these are clean
+    `ok:false` messages, not crashes.
 
 ## 5. Regression
 
@@ -149,16 +170,20 @@ clang -O2 -march=native -fopenmp -Wall -Wextra -Werror qbsolve.c -o qbsolve -lm
 selftest deltaE: OK (0 mismatches)
 jsonselftest: OK (667 checks, 0 failures)
 
-$ find "$T" -type f | wc -l                # 52 == git ls-files (53 after make: ./qbsolve itself)
+$ find "$T" -type f | wc -l                # 53 == git ls-files (54 after make: ./qbsolve itself)
 $ grep -rn "c24[0-9]2" "$T" | wc -l        # 0  — build-machine account name (class = not self-matching)
 $ grep -rn "/[hH]ome/" "$T" | wc -l        # 0  — no absolute user home in any source or recipe
 $ grep -rlIP '[\x{0400}-\x{04ff}]' "$T" | wc -l   # 0 — no Cyrillic in any text file
+$ grep -rho '\\u04[0-9a-f][0-9a-f]' "$T" --include='*.py' | wc -l   # 440 — escaped form, one file; see below
 $ python3 -m py_compile "$T"/tools/*.py "$T"/examples/*/*.py && bash -n "$T"/examples/*/run.sh
 $ goose recipe validate recipes/qbsolve.yaml && goose run --recipe recipes/qbsolve.yaml --render-recipe
 ```
 
-The counts above were taken before the build (52 files = `git ls-files | wc -l`, nothing untracked in
-the archive) and the scans re-run after it; the 53rd file is the freshly compiled `qbsolve` binary.
+The counts above were taken before the build (53 files = `git ls-files | wc -l`, nothing untracked in
+the archive) and the scans re-run after it; the 54th file is the freshly compiled `qbsolve` binary.
+Take the file count *before* `py_compile`: running it in the extracted tree adds one `__pycache__`
+per package and the same command then reports 67 instead of 53 — an artefact of the check, not of
+the release.
 A byte-level Cyrillic scan without `-I` reports that binary: ELF data sections contain byte pairs that
 happen to decode as Cyrillic, which is noise, not text — the `-I` (binary-excluded) scan is empty, and
 so is the one over every tracked file in the repository.
@@ -173,14 +198,22 @@ The tree is not *pure* ASCII and does not pretend to be: `grep -rlP '[^\x00-\x7f
 sources because of typographic and mathematical characters (`→`, `Σ`, `∈`, `≈`, `±`, `—`, `‰`) and the
 parser's deliberate UTF-8 test vectors (`naïve`, `é`, `€` in `qbsolve.c`). None of them is Cyrillic.
 The Russian coverage patterns of the rag example, which must match a Russian-language goose session,
-are spelled as Unicode escapes (backslash, `u`, four hex digits), and a scan for that form confines
-them to `examples/rag-context-packing/digest_from_session.py`: the pattern data is inert ASCII in git
-and only becomes Cyrillic at run time, in the audit output.
+are spelled as Unicode escapes (backslash, `u`, four hex digits) — 440 of them, all inside
+`examples/rag-context-packing/digest_from_session.py`, nowhere else in the tree. The pattern data is
+inert ASCII in git and only becomes Cyrillic at run time, in the audit output. This is the one place
+where "no Cyrillic" holds for the byte form and is deliberately *not* enforced on the escape form:
+zeroing the escapes means either base64-style obfuscation of the markers or moving them into a
+gitignored data file with ASCII-only defaults, and both make the published example audit *less* than
+the session it documents. Flagged rather than silently decided.
 
-`tools/certcheck.py` was run against freshly generated certificates (partition n=200 maxval=2896
-seed=42 and bipartite m=3000 seed=7): both `VERDICT: OK`, `gap_to_optimum = 0`, external `sum a_i^2`
-and `sum|w|` equal to `provable_optimum`, `swap_acceptance` length = replicas-1, top_k unique and
-sorted, `E(all +1)` strictly worse than the found minimum.
+`tools/certcheck.py` was run against freshly generated certificates across both solution shapes —
+partition n=200 and n=257 (maxval ≤ 2896), bipartite n=1000 with `m=3000` **edges**, and the same
+bipartite task with `want_solutions:true` to force the array form: every one `VERDICT: OK`, with
+`gap_to_optimum = 0`, external `sum a_i^2` / `sum|w|` equal to `provable_optimum`, `swap_acceptance`
+length = replicas-1, top_k unique and sorted, `E(all +1)` strictly worse than the found minimum.
+Negative controls: an out-of-range `maxval` is reported as the solver's own refusal with the file name
+attached, a character other than `+`/`-` in a compact solution fails cleanly, and a configuration tampered by
+one spin is caught by the external energy recomputation.
 
 MCP contract from the same binary: `./qbsolve --mcp` — `initialize`, `tools/list`,
 `tools/call qb_solve` with `gen` → the same result (best = optimum = −525,760,280,
