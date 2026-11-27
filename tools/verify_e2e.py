@@ -8,7 +8,7 @@ tools/), with the option to override via command-line arguments or environment v
   E2E_LOG=... QB=... python3 tools/verify_e2e.py
 
 --log is the goose session log (the agent's structured output); it defaults to
-logs-e2e-n200.log in the repository root. It is not kept in git — capture it, for example, with:
+logs-e2e-n200.log in the repository root. It is not kept in git - capture it, for example, with:
   goose run --recipe recipes/qbsolve.yaml ... 2>&1 | tee logs-e2e-n200.log
 --qb is the solver binary; it defaults to ./qbsolve in the repository root (built by `make`).
 """
@@ -32,7 +32,7 @@ def load_answer(path):
     if not p.is_file():
         sys.exit(
             f"log not found: {p}\n"
-            "it is not stored in the repository — capture it by running the recipe, e.g.:\n"
+            "it is not stored in the repository - capture it by running the recipe, e.g.:\n"
             f"  goose run --recipe {REPO / 'recipes' / 'qbsolve.yaml'} 2>&1 | tee {p}\n"
             "or point --log / the E2E_LOG environment variable at an existing file")
     return p.read_text(encoding="utf-8", errors="replace")
@@ -63,7 +63,7 @@ def main():
     # --- recompute the agent's solution with OUR OWN arithmetic, trusting nothing in the solver
     sol = ans["best_solution"]
     n = len(sol)
-    assert all(x in (-1, 1) for x in sol), "non ±1 value in the agent's solution"
+    assert all(x in (-1, 1) for x in sol), "non +/-1 value in the agent's solution"
 
     # take the instance from the solver with the same seed (the generator is deterministic)
     inp = json.dumps({"n": 200, "gen": {"kind": "partition", "minval": 1, "maxval": 2896},

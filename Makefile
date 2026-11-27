@@ -22,7 +22,13 @@ test: $(TARGET)
 	./$(TARGET) selftest
 	./$(TARGET) jsonselftest
 
+# Full acceptance: the C suites, then the text-hygiene gate (no Cyrillic, no host paths, no
+# non-ASCII outside the allowlist) and the end-to-end MCP contract probe.
+check: test
+	python3 tools/ascii_check.py
+	python3 tools/mcp_probe.py
+
 clean:
 	rm -f $(TARGET)
 
-.PHONY: all test clean
+.PHONY: all test check clean

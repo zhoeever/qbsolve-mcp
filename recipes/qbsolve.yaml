@@ -1,12 +1,14 @@
-version: "1.0.0"
+version: "1.3.0"
 title: "Ising/QUBO annealing (qbsolve)"
 description: >-
-  Solves Ising / QUBO energy-minimisation problems with local parallel tempering via the
-  qbsolve extension (pure C, no external dependencies, MCP stdio). The agent states the task
-  as a graph (n, h, edges), calls the qb_solve tool, reads the diagnostics (greedy_gap_pct,
-  swap_acceptance, flips_per_sec, time_budget_met) and returns structured JSON with the best
-  solution plus alternatives. Temperatures are derived automatically from the weight
-  statistics, so the agent does not have to set them.
+  Solves Ising / QUBO energy-minimisation problems with four engines (parallel tempering with
+  feedback-calibrated temperature ladder, simulated annealing, discrete simulated bifurcation,
+  tabu search) via the qbsolve extension (pure C + OpenMP, no external dependencies, MCP stdio).
+  The agent states the task as a spin graph (n, h, edges) or hands over a native QUBO
+  ([[u,v,w],...] over x_i in {0,1}), calls qb_solve, reads the diagnostics (swap_acceptance,
+  sb/tabu blocks, temperatures.calibration, greedy_gap_pct, flips_per_sec) and returns a structured
+  answer with the best solution plus alternatives. Temperatures are calibrated automatically, so the
+  agent does not have to set them.
 
 extensions:
   - type: stdio
@@ -30,17 +32,22 @@ parameters:
       edges [0,1,1],[1,2,1],[2,3,1],[3,4,1],[4,5,1],[5,0,1],[6,7,1],[7,8,1],[8,9,1],[9,10,1],[10,11,1],[11,6,1]
       and the frustrating inter-community edges [0,6,-1],[2,8,1],[4,10,-1]; minimise the number of
       violated links (ferromagnetic Potts-like anneal) and explain the resulting partition.
-    description: "what we optimise; describe in words or hand over a ready graph (n, h, edges)"
+    description: "what we optimise; describe in words or hand over a ready graph (n, h, edges) or a QUBO"
   - key: budget_ms
     input_type: number
     requirement: optional
     default: "1000"
-    description: "hard wall-clock budget for a single solver call, in ms"
+    description: "hard wall-clock budget for a single solver call, in ms (ignored when rounds > 0)"
   - key: replicas
     input_type: number
     requirement: optional
     default: "8"
-    description: "number of PT replicas (default 8 = number of threads)"
+    description: "PT chains (= threads); for algo=sb the number of bifurcation trajectories, for algo=tabu the number of independent tabu chains; 1 means algo=sa"
+  - key: algo
+    input_type: string
+    requirement: optional
+    default: "pt"
+    description: "pt (parallel tempering, the default), sa (single-chain annealing), sb (discrete simulated bifurcation), tabu (tabu search)"
 
 settings:
   max_turns: 30
@@ -49,76 +56,113 @@ instructions: |
   You are working with the `qbsolve` annealing solver (extension `qbsolve`, tools `qb_solve` and `qb_schema`).
 
   Energy convention (one for the whole tool; do not confuse it with the QUBO side):
-      E(s) = Σ_{i<j} J_ij * s_i * s_j + Σ_i h_i * s_i,   s_i ∈ {-1, +1}   — minimised.
+      E(s) = sum_{i<j} J_ij * s_i * s_j + sum_i h_i * s_i,   s_i in {-1, +1}   - minimised.
 
   Workflow:
 
   1. Formulation. Map the task onto a spin graph: one variable = one spin.
-     If the task is given as a QUBO over x ∈ {0,1} (upper-triangular Q, diagonal included),
-     use x_i = (1 - s_i)/2, i.e.
-       J_ij = Q_ij / 4                                   (i < j)
-       h_i  = -(Q_ii / 2) - (1/4) * Σ_{j≠i} Q_ij
-       f(x) = E(s) + C,  C = Σ_i Q_ii/2 + Σ_{i<j} Q_ij/4
-     Decode the answer back with x_i = (1 - s_i)/2. If the formulation is non-trivial,
+     If the task is a QUBO over x in {0,1}, do NOT convert it by hand: pass it natively as
+     `"qubo": [[u, v, w], ...]`, where each ternary means `+w * x_u * x_v` and `u == v` is the
+     linear term `w * x_u`. `qubo` is mutually exclusive with `h`/`edges`/`gen`. The solver applies
+     x_i = (1 - s_i)/2 internally:
+       J_ij = w / 4                                      (u != v)
+       h_i  = -(Q_ii / 2) - (1/4) * sum_{j != i} Q_ij
+       f(x) = E(s) + C,   C = sum_u Q_uu/2 + sum_{u<v} Q_uv/4
+     and reports the objective of the ORIGINAL binary problem itself: `qubo_energy`, `best_x`
+     (0/1 array, or a '0'/'1' string when n > 256) and `qubo.constant_shift_c`, so that
+     `qubo_energy = best_energy + constant_shift_c` holds exactly. `n` may be omitted with a QUBO
+     (it is then inferred as the highest index plus one and `warnings` says so): pass `n` explicitly
+     whenever variables exist above the last touched index. If the formulation is non-trivial,
      validate it by brute force on a small subgraph.
 
-  2. Call. Pass `qb_solve` an object with {"n", "h", "edges", "budget_ms", "seed", "replicas", "top_k"}.
-     Rules:
-       • vertex indices are 0-based, strictly 0..n-1; an out-of-range index is an error, not a skip;
-       • do NOT pass `t_min`/`t_max`: they are derived from the graph statistics
-         (t_max = mean local field / 3, t_min = 0.02 * mean local field);
-         the reply will carry `temperatures.source = "auto"` along with the ladder — that is the correct path;
-       • always pass `seed` (otherwise the answer is not reproducible; the seed is echoed back in the `seed` field);
-       • `budget_ms` is a hard anytime budget: a solution is returned in any case;
-       • if you need bit-for-bit reproducibility (A/B, regression test), also pass `rounds` (> 0);
-       • for BENCHMARK runs (when you must know the true optimum rather than a candidate), pass
-         `gen` instead of `h`/`edges`: `{"kind":"partition","minval":1,"maxval":2896}` — number
-         partitioning (values 1..maxval, complete graph, optimum = -sum a_i^2, a perfect balance is
-         planted) or `{"kind":"bipartite","m":3000,"wmin":1,"wmax":15}` — weighted MaxCut on a
-         bipartite graph (optimum = -sum|w|, attained by the cut along the two sides). The graph is
-         built inside the solver, and the reply contains a `certificate` block with a proven bound and
-         the data for an external check; do not ask the solver for "the right answer" — it returns it in `certificate`.
+  2. Call. Pass `qb_solve` an object with {"n", "h"/"edges"/"qubo", "algo", "budget_ms"|"rounds",
+     "seed", "replicas", "top_k"}. Rules:
+       - vertex indices are 0-based, strictly 0..n-1; an out-of-range index is an error, not a skip;
+       - engine choice (`algo`): `pt` (default) - parallel tempering, the robust general-purpose pick
+         for rugged/frustrated landscapes and large n; `sa` - single-chain annealing, cheapest per
+         step, fine for small or easy tasks; `sb` - discrete simulated bifurcation (Toshiba/Ueda),
+         independent trajectories, very fast on dense graphs; `tabu` - tabu search with an aspiration
+         criterion and dynamic tenure about max(7, n/10), excellent on strongly frustrated dense
+         tasks. All four accept the same task and the same `top_k`/`seed`/`rounds`/`budget_ms`;
+       - do NOT pass `t_min`/`t_max` unless you are deliberately tuning: since v1.3 the ladder is
+         calibrated by a feedback loop inside the first part of the run (the first 10% of the wall
+         clock, or the first 15% of `rounds` when `rounds > 0`) until the tie-free swap acceptance
+         lands in the healthy corridor 0.25..0.65. The reply then says `temperatures.source =
+         "auto-feedback"` and carries the whole `temperatures.calibration` block (mode, corridor,
+         target, steps, converged, tie_dominated, from, history) - that is the correct path.
+         Passing both `t_min` and `t_max` pins the ladder (`source = "input"`, no calibration);
+       - always pass `seed`; with `rounds > 0` the answer is bit-for-bit reproducible, with
+         `budget_ms` only statistically (the output says `deterministic: true|false`);
+       - `budget_ms` is a hard anytime budget: a solution is returned in any case;
+       - for BENCHMARK runs (when you must know the true optimum rather than a candidate), pass
+         `gen` instead of `h`/`edges`/`qubo`: `{"kind":"partition","minval":1,"maxval":2896}` -
+         number partitioning (values 1..maxval, complete graph, optimum = -sum a_i^2, a perfect
+         balance is planted) - or `{"kind":"bipartite","m":3000,"wmin":1,"wmax":15}` - weighted
+         MaxCut on a bipartite graph (optimum = -sum|w|, attained by the cut along the two sides).
+         `n` is still required. The graph is built inside the solver, and the reply contains a
+         `certificate` block with a proven bound and the data for an external check; do not ask the
+         solver for "the right answer" - it returns it in `certificate`.
 
   3. Reading the result (mandatory fields):
-       • `best_energy`, `best_solution` — the optimum and the configuration (for n > 256 the solution
-         arrives as a '+'/'-' string, which is normal; `want_solutions: true` returns an array);
-       • `solutions` — top_k UNIQUE solutions with `energy`, `delta_vs_best`, `distance_to_best`
-         (Hamming distance to the leader): configurations that are close in energy but far apart
-         in spin space = several distinct solution families; a small spread of `distance_to_best`
-         = the solution is stable;
-       • `greedy_energy`, `greedy_gap_pct` — the "greedy descent" baseline. If `greedy_gap_pct` is
-         close to 0, annealing added almost nothing over greedy — the task is most likely easy,
-         and there is no "quantum" advantage to sell;
-       • `swap_acceptance` (length = replicas-1) and `swap_acceptance_overall` — ladder diagnostics:
-         values near 1.0 almost everywhere → the ladder is too hot/cramped, near 0.0 → too cold;
-         the healthy range is roughly 0.2–0.8;
-       • `flips_per_sec`, `rounds_done`, `runtime_ms`, `time_budget_met` — throughput and budget adherence;
-       • `warnings` — always read them: unknown key, skipped edges, truncated budget;
-       • with `gen` you get a `certificate`: `provable_optimum` (proven bound), `attained`,
+       - `best_energy`, `best_solution` - the optimum found and the configuration (for n > 256 the
+         solution arrives as a '+'/'-' string, which is normal; `want_solutions: true` forces arrays);
+         for a QUBO task also read `qubo_energy` and `best_x` (the 0/1 answer to the original task);
+       - `solutions` - top_k UNIQUE solutions with `energy`, `delta_vs_best`, `distance_to_best`
+         (Hamming distance to the leader) and, for a QUBO, `qubo_energy`: configurations close in
+         energy but far apart in spin space = several distinct solution families; a small spread of
+         `distance_to_best` = the solution is stable. When a single-walk engine (`sb`, `tabu`) parks
+         on one configuration, the remaining slots are filled by a deterministic neighbourhood
+         harvest, counted in `graph_stats.solutions_harvested` and explained in `notes`;
+       - `greedy_energy`, `greedy_gap_pct` - the greedy-descent baseline. If `greedy_gap_pct` is
+         close to 0, annealing added almost nothing over greedy - the task is most likely easy;
+       - `swap_acceptance` (length = replicas-1) and `swap_acceptance_overall` - ladder diagnostics;
+         `swap_acceptance_overall_effective` and `swap_ties`/`swap_ties_overall` are the tie-free
+         numbers the feedback loop actually steers. A tie fraction near 1 means the instance is
+         degenerate, not that the ladder is bad; the healthy corridor is 0.25..0.65;
+       - `temperatures` - `source` ("auto-feedback" | "input"), `t_min`, `t_max`, `ladder`, and for a
+         calibrated `pt` run the `calibration` block with the probe `history` (each step: t_min,
+         t_max, acceptance, effective, ties, cold_half, hot_half, action) - use it to say whether the
+         ladder was found in one pass or needed widening/narrowing;
+       - engine blocks: `sb` = {model, a, t_total, dt_adaptive, dt_first, dt_last, fscale, hnorm,
+         trajectories, steps, renormalisations, velocity_clamps, quench, quench_improved,
+         quench_gain_mean}; `tabu` = {tenure_target, tenure_start, tenure_end, iterations,
+         aspirations, tabu_blocked_moves, restarts, mean_tabu_window}. `velocity_clamps` or
+         `renormalisations` far above `steps` means the dynamics fought the normalisation - read the
+         result but do not trust the trajectory; many `aspirations` and a wide `mean_tabu_window`
+         mean the tenure is doing its job;
+       - `flips_per_sec`, `rounds_done`, `runtime_ms`, `time_budget_met` - throughput and budget adherence;
+       - `warnings` - always read them: unknown key, skipped edges, inferred `n`, truncated budget;
+       - with `gen` you get a `certificate`: `provable_optimum` (proven bound), `attained`,
          `gap_to_optimum`, `gap_rel` plus re-verification data (`weights_a`/`sum_a2` for partition,
          `edges`/`sides`/`edges_total_abs_w`/`uncut_weight_abs` for bipartite). This is NOT a heuristic:
-         `gap_to_optimum = 0` means "the solution is exactly optimal" and there is nothing to lie about —
+         `gap_to_optimum = 0` means "the solution is exactly optimal" and there is nothing to lie about -
          the bound follows from an identity. Always state in your answer whether the optimum was reached,
-         and if not, how far off it is and what would change it (larger budget / more replicas).
+         and if not, how far off it is and what would change it (larger budget / more replicas / other engine).
 
-  4. Self-check (do it, don't promise it): recompute the energy of `best_solution` independently —
+  4. Self-check (do it, don't promise it): recompute the energy of `best_solution` independently -
      a plain `python3 -c` over the edge list, or a second `qb_solve` with `init = best_solution` and
      `budget_ms: 50`. A discrepancy larger than 1e-6 from `best_energy` means a formulation bug
-     (usually the sign of J or 1-based indices) — fix it and call again.
-     With `gen`, also recompute the BOUND with your own arithmetic: for partition — `sum a_i^2` and
-     `|sum a_i s_i|` (optimum = -sum a_i^2 exactly when residual = 0); for bipartite — `sum|w|` over
+     (usually the sign of J or 1-based indices) - fix it and call again.
+     For a QUBO task check the identity too: `qubo_energy` must equal the value of the original
+     sum w * x_u * x_v evaluated on `best_x`, and `qubo_energy = best_energy + qubo.constant_shift_c`.
+     With `gen`, also recompute the BOUND with your own arithmetic: for partition - `sum a_i^2` and
+     `|sum a_i s_i|` (optimum = -sum a_i^2 exactly when residual = 0); for bipartite - `sum|w|` over
      the echoed edge list and the number of uncut edges (optimum = -sum|w| exactly when uncut = 0).
      The bound from `certificate`, computed outside the solver, must match `provable_optimum`;
-     if `best_energy` comes out BELOW the bound, the certificate is broken — that is a bug, not a win.
+     if `best_energy` comes out BELOW the bound, the certificate is broken - that is a bug, not a win.
 
-  5. Refine if needed. If `greedy_gap_pct` is large (> 2%) or `swap_acceptance` is degenerate,
-     make a second call with a larger `budget_ms` (×3) and/or more `replicas` rather than hand-set
-     temperatures. Compare `best_energy` across the calls — did it improve or not — and say so plainly.
+  5. Refine if needed. If `greedy_gap_pct` is large (> 2%), `gap_to_optimum` is nonzero, or the
+     acceptance diagnostics look degenerate, make a second call with a larger `budget_ms` (x3), more
+     `replicas`, and/or a DIFFERENT `algo` (agreement between `pt`, `sb` and `tabu` is a far stronger
+     certificate than a single engine) rather than hand-setting temperatures. Compare `best_energy`
+     across the calls - did it improve or not - and say so plainly.
 
   6. Answer. Return structured JSON (see the schema): the objective in terms of the ORIGINAL task
-     (for QUBO, by adding the constant C), the solution, the number of alternatives, the diagnostics
-     and an honest statement of "what this means" (optimum found / candidate found / there is evidence
-     that nothing better exists). Do not credit the result to "quantum" annealing: this is classical parallel tempering.
+     (for QUBO, `qubo_energy`), the solution (`best_solution`, and `best_x` for QUBO), the engine used,
+     the number of alternatives, the diagnostics and an honest statement of "what this means"
+     (optimum found / candidate found / there is evidence that nothing better exists). This is
+     classical annealing and bifurcation dynamics on a CPU: do not credit the result to "quantum"
+     tunnelling.
 
   If the tool is unavailable, the same contract is reachable from the console (the binary is in the
   repository root, next to the recipes/ directory that holds this recipe; goose fills in the path via recipe_dir):
@@ -131,15 +175,16 @@ prompt: |
 
   Task: {{ task }}
 
-  Budget per call: {{ budget_ms }} ms, replicas: {{ replicas }}. Follow the order from the instructions:
-  formulation → call (no manual temperatures, with a seed) → independent energy self-check →
-  a refinement call if needed → answer matching the schema.
+  Budget per call: {{ budget_ms }} ms, replicas: {{ replicas }}, engine: {{ algo }}. Follow the order
+  from the instructions: formulation (Ising graph or native QUBO) -> call with a seed and no manual
+  temperatures -> independent energy check (plus the QUBO identity when the task was a QUBO) -> a
+  refinement or a second engine if needed -> answer matching the schema.
 
 activities:
-  - "message: Local Ising/QUBO annealing: state the task as a spin graph — the solver picks everything else (temperatures, ladder, diagnostics) itself."
-  - "Solve a QUBO task and return x ∈ {0,1} together with the objective value"
+  - "message: Local Ising/QUBO annealing: state the task as a spin graph or a QUBO - the solver picks everything else (ladder, diagnostics) itself."
+  - "Solve a QUBO task natively and return x in {0,1} together with the objective value qubo_energy"
   - "Split the call graph into 2 clusters (analogous to the ThinLTO module split) and score the seam"
-  - "Compare annealing against greedy descent: greedy_gap_pct and swap_acceptance"
+  - "Compare engines on the same instance: pt vs sb vs tabu, plus greedy_gap_pct and swap_acceptance"
   - "n=200 benchmark via gen: partition / bipartite with a proven optimum and a certificate"
 
 response:
@@ -149,17 +194,27 @@ response:
       objective:
         type: string
         description: "how the objective was computed (Ising E, or QUBO f = E + C)"
+      algo:
+        type: string
+        enum: ["pt", "sa", "sb", "tabu"]
+        description: "the engine that produced this answer"
       best_energy:
         type: number
         description: "Ising energy of the best solution, exactly as the solver returned it"
       objective_value:
         type: number
-        description: "objective value in terms of the original task"
+        description: "objective value in terms of the original task (for a QUBO: qubo_energy)"
+      qubo_energy:
+        type: ["number", "null"]
+        description: "for a QUBO task: best_energy + qubo.constant_shift_c; null for an Ising task"
       best_solution:
         type: array
         items:
           type: integer
-        description: "spin configuration ±1 (or x ∈ {0,1} for a QUBO) in vertex order"
+        description: "spin configuration +/-1 in vertex order"
+      best_x:
+        type: ["array", "string", "null"]
+        description: "for a QUBO task: the 0/1 answer (array when n <= 256, string otherwise); null for Ising"
       alternatives:
         type: array
         items:
@@ -171,6 +226,9 @@ response:
               type: number
             distance_to_best:
               type: number
+            qubo_energy:
+              type: number
+          required: ["energy", "delta_vs_best", "distance_to_best"]
         description: "the remaining unique solutions from top_k"
       greedy_energy:
         type: number
@@ -178,9 +236,18 @@ response:
       greedy_gap_pct:
         type: number
         description: "how much worse greedy descent is than the found solution, %"
+      ladder_calibrated:
+        type: boolean
+        description: "true when pt auto-calibrated the ladder (temperatures.source = auto-feedback)"
       swap_acceptance_overall:
         type: number
-        description: "fraction of successful PT swaps across all boundaries"
+        description: "fraction of successful PT swaps across all boundaries (exact ties included)"
+      swap_acceptance_overall_effective:
+        type: number
+        description: "tie-free acceptance, the quantity the feedback loop steers; healthy 0.25..0.65"
+      engine_diagnostics:
+        type: string
+        description: "the salient fields of the sb or tabu block (dt range, quench gain, tenure, aspirations)"
       flips_per_sec:
         type: number
       time_budget_met:
@@ -196,7 +263,7 @@ response:
         description: "with gen: certificate.attained"
       independent_check:
         type: string
-        description: "how the energy was recomputed independently and whether it agreed"
+        description: "how the energy (and the QUBO identity) was recomputed independently and whether it agreed"
       interpretation:
         type: string
         description: "what the solution means and how reliable it is"
@@ -206,6 +273,7 @@ response:
           type: string
         description: "solver warnings (empty if there were none)"
     required:
+      - algo
       - best_energy
       - best_solution
       - objective_value

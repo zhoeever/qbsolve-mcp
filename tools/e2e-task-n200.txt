@@ -9,25 +9,29 @@ two group sums is zero.
 Steps:
 1) Call qb_solve with a SINGLE object: {"n":200,"gen":{"kind":"partition","minval":1,"maxval":2896},
    "budget_ms":<budget>,"replicas":<replicas>,"seed":2024,"top_k":5}. Do NOT pass h/edges and
-   do NOT pass t_min/t_max — the solver builds the graph and the temperatures are derived on their own.
+   do NOT pass t_min/t_max - the solver builds the graph and calibrates the ladder by itself
+   (the feedback loop widens or narrows it until the tie-free swap acceptance lands in 0.25..0.65,
+   which is why the reply says temperatures.source = "auto-feedback").
 2) Read the certificate: provable_optimum, attained, gap_to_optimum, residual_delta, sum_a2,
-   weights_a. best_solution is ±1: +1 is one group, -1 the other.
+   weights_a. best_solution is +/-1: +1 is one group, -1 the other.
 3) DO NOT TRUST the solver: recompute with your own arithmetic via shell+python3
    (a) sum a_i^2 and compare it against certificate.provable_optimum,
-   (b) E from the formula (sum a_i s_i)^2 - sum a_i^2 using weights_a and best_solution — compare against best_energy,
-   (c) the difference of the group sums |sum a_i s_i| — it must be 0 if the optimum was reached.
+   (b) E from the formula (sum a_i s_i)^2 - sum a_i^2 using weights_a and best_solution - compare against best_energy,
+   (c) the difference of the group sums |sum a_i s_i| - it must be 0 if the optimum was reached.
    Report the numbers you actually got.
 4) Make a SECOND qb_solve call with the same gen and the same seed, but 3x the budget_ms,
    and state plainly: did best_energy change? If gap_to_optimum was already 0, explain why
    no improvement is possible (the optimum is proven, not guessed).
 5) Fill in the diagnostics from the solver's reply: greedy_energy, greedy_gap_pct (and the absolute
    gap greedy_energy - best_energy if greedy did not reach the optimum), swap_acceptance_overall,
-   swap_acceptance, flips_per_sec, rounds_done, time_budget_met, temperatures.source.
+   swap_acceptance, swap_acceptance_overall_effective, swap_ties, flips_per_sec, rounds_done,
+   time_budget_met, temperatures.source and the steps/actions of temperatures.calibration.history.
    Interpret briefly: what does this say about the temperature ladder, and are there any complaints
    about search quality?
-6) objective_value: return the objective of the ORIGINAL task — the group-sum difference
-   |sum a_i s_i| (0 = a perfect partition) — and separately state the sum of the smaller group.
+6) objective_value: return the objective of the ORIGINAL task - the group-sum difference
+   |sum a_i s_i| (0 = a perfect partition) - and separately state the sum of the smaller group.
 
-In best_solution return the full ±1 configuration of length 200. In interpretation state honestly
+In best_solution return the full +/-1 configuration of length 200. In interpretation state honestly
 the number of vertices/edges, the proven optimum, whether it was attained, and what this means for
-the quality of parallel tempering at n=200.
+the quality of parallel tempering at n=200, and (if a second engine was called) how pt compares
+with sb and tabu on the same instance.

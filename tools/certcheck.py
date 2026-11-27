@@ -34,7 +34,7 @@ def check(path):
         return False
     if 'certificate' not in d or 'n' not in d or 'best_solution' not in d:
         # a plain task (no gen) is a legitimate qbsolve output; it just has nothing to certify
-        bad("no 'certificate'/'n'/'best_solution' — certcheck verifies gen-mode benchmarks only; "
+        bad("no 'certificate'/'n'/'best_solution' - certcheck verifies gen-mode benchmarks only; "
             "for a plain task recompute E from h/edges yourself "
             "(see examples/rag-context-packing/README.md)")
         return False
@@ -46,7 +46,7 @@ def check(path):
         bad(f"best_solution is not a +-1 array or a '+/-' string: {e}")
         return False
     if len(s) != n: bad(f"solution of length {len(s)} != n={n}")
-    if any(x not in (-1, 1) for x in s): bad("solution contains a value other than ±1")
+    if any(x not in (-1, 1) for x in s): bad("solution contains a value other than +/-1")
 
     opt = c['provable_optimum']; be = d['best_energy']
     print(f"--- {path}: kind={kind} n={n} edges_used={d.get('edges_used')} "
@@ -70,7 +70,7 @@ def check(path):
         print(f"    sum a_i^2        = {sum_a2:.10g}   (certificate says {c['sum_a2']:.10g})")
         print(f"    |sum a_i s_i|    = {delta:.6g}   (0 == perfect balance; {100*delta/c['sum_a']:.4f}% of the total)")
         print(f"    values a_i       = [{min(a)}..{max(a)}], total {c['sum_a']:.0f}")
-        if be < opt - 1e-6*max(1.0, abs(opt)): bad("ENERGY BELOW the proven bound — certificate is invalid!")
+        if be < opt - 1e-6*max(1.0, abs(opt)): bad("ENERGY BELOW the proven bound - certificate is invalid!")
 
     else:  # bipartite
         es = c['edges']; sides = c['sides']
@@ -94,13 +94,16 @@ def check(path):
         # triviality guard: "all +1" must NOT come out better
         trivial = E_ising(n, h, es, [1]*n)
         print(f"    E(all +1)        = {trivial:.10g}  (trivial configuration, must be WORSE: {trivial > be})")
-        if trivial <= be: bad("the trivial configuration is no worse — the task is degenerate")
-        if be < lower - 1e-6*max(1.0, abs(lower)): bad("ENERGY BELOW the proven bound — certificate is invalid!")
+        if trivial <= be: bad("the trivial configuration is no worse - the task is degenerate")
+        if be < lower - 1e-6*max(1.0, abs(lower)): bad("ENERGY BELOW the proven bound - certificate is invalid!")
 
     for key in ('greedy_energy', 'greedy_gap_pct', 'flips_per_sec', 'swap_acceptance_overall'):
         if key not in d: bad(f"missing {key}")
     sa = d['swap_acceptance']
-    if len(sa) != d['replicas']-1: bad(f"swap_acceptance of length {len(sa)} != replicas-1")
+    # only 'pt' has a ladder; for sa/sb/tabu the field is present but null
+    if sa is None:
+        if d.get('algo', 'pt') == 'pt': bad("pt run without a swap_acceptance vector")
+    elif len(sa) != d['replicas']-1: bad(f"swap_acceptance of length {len(sa)} != replicas-1")
     sq = d['solutions']
     es_set = [x['energy'] for x in sq]
     # these carry the same two shapes as best_solution, so map them too (this is what used to die

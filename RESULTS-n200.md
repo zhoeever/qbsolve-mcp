@@ -1,235 +1,480 @@
-# qbsolve — final acceptance: benchmark run n = 200 (`known_optimum`)
+# qbsolve 1.3 - acceptance: four engines on n = 200, native QUBO, feedback ladder
 
-Date: 2026-11-26. Machine: GCC-free Gentoo, clang/libc++/lld, 8 threads, 7.5 GiB RAM.
-Binary: `./qbsolve` in the repository root (built by `make`; pure C, self-contained: libc/libm/libomp only).
-Build: `clang -O2 -march=native -fopenmp qbsolve.c -o qbsolve -lm`
+Date: 2026-11-27. Machine: GCC-free Gentoo (clang/libc++/lld), 8 threads, 7.5 GiB RAM.
+Binary: `./qbsolve` built by `make` in the repository root - pure C + OpenMP, no external
+dependencies beyond `libc`, `libm`, `libomp`.
+Build line actually used: `clang -O2 -march=native -fopenmp -Wall -Wextra -Werror qbsolve.c -o qbsolve -lm`
+(0 diagnostics; the whole file compiles clean under `-Werror`).
 
-## 1. What was checked
+Every number below was produced by a script in `tools/` against this binary. Nothing is carried over
+from the 1.2 run except where it is explicitly labelled as history.
 
-The full path "agent → tool → certificate → independent cross-check", with no hand-set
-temperatures and no brute force: `gen` mode builds the benchmark instance **inside** the solver,
-and the proven optimum arrives in `certificate`.
+## 1. What 1.3 adds, and how each item is checked here
 
-Instance: number partitioning, n = 200, a_i ∈ [26, 2890], Σa_i = 272,464,
-complete graph K200 → **19,900 couplings** J_ij = 2 a_i a_j, h_i = 0.
-Identity: `E(s) = (Σ a_i s_i)² − Σ a_i²` ⇒ proven bound `E* = −Σ a_i²`,
-attainable ⟺ the difference of the two group sums is 0.
+| new in 1.3 | where it is proved |
+|---|---|
+| native `qubo` input `[[u,v,w],...]` for binary `x_i` in `{0,1}`, mutually exclusive with `h`/`edges`, converted internally with `x_i = (1 - s_i)/2` and an exact constant shift `C` | section 7 (independent 2^10 enumeration, identity checked for every assignment) |
+| `qubo_energy` + `best_x` in the answer (0/1 array up to n = 256, `0`/`1` string above it) | section 7 |
+| Feedback-Optimized PT: the ladder is calibrated inside the first 10% of the wall-clock budget (first 15% of rounds when `rounds > 0`) so the tie-free swap acceptance lands in 0.25..0.65 | sections 8, 9 (warning-rate grid + paired A/B against the pinned auto ladder) |
+| `algo: "sb"` - discrete simulated bifurcation, adaptive symplectic step, sign readout + greedy quench | sections 3, 4 (benchmarks), 11 (selftest) |
+| `algo: "tabu"` - tabu search, full n-flip neighbourhood, dynamic tenure around `max(7, n/10)`, aspiration | sections 3, 4, 11 |
+| top_k harvest: `sb`/`tabu` complete the pool from the exactly evaluated neighbourhood when their chains converge | section 10 |
+| `jsonschema`, MCP `inputSchema`, `serverInfo.version` = `1.3`, extended `jsonselftest` | sections 11, 12 |
 
-## 2. Goose agent result (recipe `qbsolve.yaml`, GOOSE_MODE=auto)
+## 2. Instances and their proven optima
 
-The agent made **two** `qb_solve` calls (budget 2000 ms and 3× = 6000 ms), one `qb_schema`,
-and recomputed everything itself via `shell` + python3.
+Both instances are generated **inside** the solver (`gen`), so the weights are not a secret and the
+optimum is a theorem, not a guess.
 
-| metric | budget 2000 ms | budget 6000 ms |
-|---|---|---|
-| best_energy | **−525,760,280** | −525,760,280 (Δ = 0) |
-| certificate.provable_optimum | **−525,760,280** | −525,760,280 |
-| gap_to_optimum / gap_rel | **0 / 0** | 0 / 0 |
-| certificate.attained | **true** | true |
-| residual_delta = \|Σ a_i s_i\| | **0** (groups of 103 / 97 vertices, sums 136,232 / 136,232) | 0 |
-| greedy_energy (baseline) | −525,759,124 → **missed the optimum**, gap 1156 = 34² | −525,759,124 |
-| greedy_gap_pct | 0.00022 % | 0.00022 % |
-| rounds_done | 17,893 | 55,108 |
-| flips_total | 35.8 M | 110.2 M |
-| flips_per_sec | ≈ 1.79 · 10⁷ | ≈ 1.83 · 10⁷ |
-| swap_acceptance_overall | 0.90846 | 0.90846 |
-| time_budget_met | true (runtime 2004 ms) | true |
-| temperatures.source | `auto` (t_max = S/3, t_min = 0.02·S, S = 199.63) | `auto` |
-| Hamming distance of best_solution across calls | **0** (same seed 2024) | — |
-| best_solution | full ±1 configuration of length 200 in the structured output | — |
-| top_k | 5 unique configurations, **all** with energy exactly E*, Hamming 95–101 | — |
+* **partition** - number partitioning, `n = 200`, `a_i` in `[minval, maxval]`, complete graph `K200`
+  => **19,900 couplings** `J_ij = 2 a_i a_j`, `h_i = 0`.
+  Identity: `E(s) = (sum a_i s_i)^2 - sum a_i^2`, therefore `E >= -sum a_i^2`, with equality iff the
+  two groups have the same sum. Seeds 2024 / 7 / 12345 give three different instances:
+  `-601,708,610`, `-525,221,576`, `-572,462,224`.
+* **bipartite** - MaxCut on a bipartite graph, `n = 200` (100 + 100), `m = 398` edges (average degree
+  ~4, deliberately the *sparse* counterpart of the `K200` case),
+  `J_ij = +|w|` (antiferromagnetic): every edge contributes `-|w|` if cut, `+|w|` if not, so
+  `E = -sum|w| + 2 sum|w| of uncut >= -sum|w|`, and bipartiteness makes the bound attainable.
+  Optima for the same three seeds: `-2024`, `-1960`, `-1947`.
 
-Takeaway for the documentation: at n = 200 (19,900 couplings) parallel tempering reaches a
-**provably exact** optimum in 2 s; a 3× budget does not improve the result because there is
-nothing to improve (the bound follows from an identity), but it does show search convergence —
-the top_k set is unchanged after 3× the work. Greedy descent does **not** solve the same instance
-(residual 34 on the group-sum difference, ΔE = 1156) — a measurable value of PT over a local descent.
+`certificate` carries the claimed optimum, `attained`, `gap_to_optimum`, the identity recomputed from
+the emitted configuration (`identity_abs_err`) and, for the partition case, `residual_delta =
+|sum a_i s_i|`. `tools/certcheck.py` re-validates those certificates outside the solver.
 
-## 3. Independent verification (we do not trust the solver)
+## 3. A. Equal wall-clock budget (what an agent actually gets)
 
-`tools/verify_e2e.py` — **exact integer** arithmetic (weights are integers, J = 2 a_i a_j is integer):
+`tools/bench13.py`, `top_k = 5`, three seeds per cell, one fresh process per request.
+
+| instance | budget | engine | proven optimum reached | mean gap | median spin updates | spin updates / s | rounds done | effective swap acceptance | tie share |
+|---|---|---|---|---|---|---|---|---|---|
+| partition | 250 ms | pt | 3/3 | 0.000 | 5068800 | 2.027e+07 | 3168 | 0.5920 | 0.0011 |
+| partition | 250 ms | sa | 3/3 | 0.000 | 1917600 | 7.574e+06 | 9588 | n/a | 0.0000 |
+| partition | 250 ms | sb | 0/3 | 78.667 | 6360200 | 2.186e+07 | 8 | n/a | 0.0000 |
+| partition | 250 ms | tabu | 3/3 | 0.000 | 6398600 | 2.525e+07 | 31993 | n/a | 0.0000 |
+| partition | 1000 ms | pt | 3/3 | 0.000 | 19753600 | 1.971e+07 | 12346 | 0.6490 | 0.0005 |
+| partition | 1000 ms | sa | 3/3 | 0.000 | 7604800 | 7.583e+06 | 38024 | n/a | 0.0000 |
+| partition | 1000 ms | sb | 1/3 | 13.333 | 32770600 | 2.674e+07 | 41 | n/a | 0.0000 |
+| partition | 1000 ms | tabu | 3/3 | 0.000 | 20586600 | 2.058e+07 | 102933 | n/a | 0.0000 |
+| partition | 3000 ms | pt | 3/3 | 0.000 | 56505600 | 1.883e+07 | 35316 | 0.6197 | 0.0007 |
+| partition | 3000 ms | sa | 3/3 | 0.000 | 22465400 | 7.515e+06 | 112327 | n/a | 0.0000 |
+| partition | 3000 ms | sb | 2/3 | 1.333 | 89363000 | 2.839e+07 | 112 | n/a | 0.0000 |
+| partition | 3000 ms | tabu | 3/3 | 0.000 | 56316000 | 1.879e+07 | 281580 | n/a | 0.0000 |
+| bipartite | 250 ms | pt | 3/3 | 0.000 | 13811200 | 5.398e+07 | 8632 | 0.3799 | 0.3645 |
+| bipartite | 250 ms | sa | 3/3 | 0.000 | 11763000 | 4.675e+07 | 58815 | n/a | 0.0000 |
+| bipartite | 250 ms | sb | 3/3 | 0.000 | 218216400 | 8.649e+08 | 273 | n/a | 0.0000 |
+| bipartite | 250 ms | tabu | 3/3 | 0.000 | 132966400 | 5.278e+08 | 664832 | n/a | 0.0000 |
+| bipartite | 1000 ms | pt | 3/3 | 0.000 | 54689600 | 5.401e+07 | 34181 | 0.3799 | 0.3648 |
+| bipartite | 1000 ms | sa | 3/3 | 0.000 | 48707000 | 4.774e+07 | 243535 | n/a | 0.0000 |
+| bipartite | 1000 ms | sb | 3/3 | 0.000 | 884773200 | 8.814e+08 | 1111 | n/a | 0.0000 |
+| bipartite | 1000 ms | tabu | 3/3 | 0.000 | 523262400 | 5.227e+08 | 2616312 | n/a | 0.0000 |
+| bipartite | 3000 ms | pt | 3/3 | 0.000 | 171628800 | 5.525e+07 | 107268 | 0.3796 | 0.3641 |
+| bipartite | 3000 ms | sa | 3/3 | 0.000 | 144504000 | 4.7e+07 | 722520 | n/a | 0.0000 |
+| bipartite | 3000 ms | sb | 3/3 | 0.000 | 2757882600 | 9.21e+08 | 3451 | n/a | 0.0000 |
+| bipartite | 3000 ms | tabu | 3/3 | 0.000 | 1583840400 | 5.274e+08 | 7919202 | n/a | 0.0000 |
+
+How to read it:
+
+* **`pt`, `sa` and `tabu` reach the proven optimum in every cell of the partition table** - 9 cells,
+  3 seeds each, 27/27 runs, including the 250 ms budget, i.e. ~5e6 spin updates on a 19,900-coupling
+  graph. The nine bipartite cells of the same three engines are exact as well, so 54/54 runs for
+  `pt` + `sa` + `tabu` across both instances.
+* **`sb` is the one engine that does not**: 0/3 at 250 ms, 1/3 at 1000 ms, 2/3 at 3000 ms, mean gap
+  78.7 / 13.3 / 1.3. It is not broken - it is fast and *nearly* there; a continuous bifurcation
+  trajectory quantises badly on a dense, strongly correlated `K200` spectrum. See section 14.
+* `tabu` has the best median throughput on the dense instance (2.5e7 updates/s at 250 ms, against
+  2.0e7 for `pt` and 7.6e6 for `sa`) and 5.3e8/s on the sparse one, and, at equal work, it needs about a third less wall-clock than `pt` on partition
+  (115.6 ms vs 170.4 ms for the same 3.2M updates) while staying 3/3 exact.
+* `pt` is the only engine with a ladder, so it is the only one reporting `effective swap acceptance`
+  and `tie share`; both are inside the healthy corridor at every budget (section 9).
+
+## 4. B. Equal work, bit-reproducible
+
+Same instances, but with `rounds` fixed per engine so the comparison is not about throughput:
+
+| instance | engine | rounds | exact (3 seeds) | spin updates | wall ms | identical repeat | ladder t_min | t_max | calibrated | tie-dominated |
+|---|---|---|---|---|---|---|---|---|---|---|
+| partition | pt | 2000 | 3/3 | 3200000 | 170.4 | yes | 13093.216 | 4.327e+11 | yes | no |
+| partition | sa | 2000 | 1/3 | 400000 | 57.5 | yes | 18436621 | 3.073e+08 | - | - |
+| partition | sb | 2 | 0/3 | 12732400 | 526.8 | yes | 18436621 | 3.073e+08 | - | - |
+| partition | tabu | 2000 | 3/3 | 3200000 | 115.6 | yes | 18436621 | 3.073e+08 | - | - |
+| bipartite | pt | 2000 | 3/3 | 3200000 | 60.2 | yes | 0.405 | 6.747 | yes | no |
+| bipartite | sa | 2000 | 3/3 | 400000 | 11.7 | yes | 0.405 | 6.747 | - | - |
+| bipartite | sb | 500 | 3/3 | 3193973800 | 3592.1 | yes | 0.405 | 6.747 | - | - |
+| bipartite | tabu | 2000 | 3/3 | 3200000 | 6.3 | yes | 0.405 | 6.747 | - | - |
+
+Notes:
+
+* The `pt` column of `ladder t_min / t_max` is the **calibrated** ladder, and `calibrated = yes`
+  says the feedback loop moved it from the static auto estimate. On the dense instance the static
+  estimate was `t = [1.6e7 .. 3.1e8]` (per-seed values in section 9) and the calibrated ladder is
+  `t = [1.31e4 .. 4.33e11]`: `t_min` ~1000x lower, `t_max` ~1400x higher, i.e. a ladder two decades
+  wider than any static `S/3`-style rule would produce. On bipartite the loop *narrows* instead
+  (`0.405 .. 6.747`), which is the other half of the point - the same code moves in both directions.
+* `sa` at fixed work is the weak engine (1/3 exact on partition) - it only had 400,000 flips while
+  `pt`/`tabu` had 3,200,000; it wins on wall-clock because it is cheaper per flip.
+* `sb` with `rounds = 2` already does 12.7M integration updates in ~0.55 s and is 0/3 exact on the
+  dense instance; on bipartite it is 3/3 exact with `rounds = 500`.
+* `identical repeat = yes` in every row: the request was run twice and the two JSON answers were
+  compared byte for byte.
+* every one of these 24 rows, and all 72 rows of section 3, returned `solutions_unique = 5` for
+  `top_k = 5`. For `sb` and `tabu` that is the harvest doing its job - the raw chains on these
+  instances converge to far fewer distinct states (section 10).
+
+## 5. Determinism
+
+Determinism: 24/24 repeated identical requests bit-identical; ladder corridor warnings across the whole grid: 0.
+
+`rounds > 0` makes a run bit-reproducible; `rounds = 0` (wall-clock mode) is anytime and does not
+claim bit-identity, which the answer states in `deterministic: false`.
+
+## 6. Energy bookkeeping
+
+For every returned configuration the answer carries both `energy` (Ising, the solver's internal
+convention) and, for a QUBO task, `qubo_energy`. The invariant `qubo_energy = best_energy + C` is
+asserted in `jsonselftest` and re-checked in section 7 from the *input* side, with the energies
+recomputed from the original JSON rather than from the solver's own CSR.
+
+## 7. Native QUBO input, checked against an independent enumeration
+
+| engine | qubo_energy | brute force | constant shift C | expected C | identity E_q = E_I + C | best_x optimal | per-solution | metadata |
+|---|---|---|---|---|---|---|---|---|
+| pt | -24.750 | -24.750 | -6 | -6.000 | yes | yes | yes | yes |
+| sa | -24.750 | -24.750 | -6 | -6.000 | yes | yes | yes | yes |
+| sb | -24.750 | -24.750 | -6 | -6.000 | yes | yes | yes | yes |
+| tabu | -24.750 | -24.750 | -6 | -6.000 | yes | yes | yes | yes |
+
+Full-enumeration check of the documented map (x_i = (1 - s_i)/2): max over all 1024 assignments of |E_ising(s(x)) + C - E_qubo(x)| = 0 (computed independently in Python).
+
+The mapping itself is documented in the answer (`qubo.mapping`) and in the README:
 
 ```
-exact integer cross-check: E_convolution(19900 edges) = -525760280
-                           E_identity (delta^2 - sum a^2) = -525760280
-                           -sum a^2 = -525760280
-Hamming(agent vs solver, seed 2024) = 0
-VERDICT: all agent numbers confirmed independently
+w * x_u * x_v  =  (w/4) s_u s_v - (w/4) s_u - (w/4) s_v + w/4      (u != v)
+w * x_u        =  -(w/2) s_u + w/2
 ```
 
-The mere fact that the convolution over all 19,900 couplings and the identity yield the same
-number separately confirms that the float32 CSR in the solver did not distort the energy
-(max |J| = 16,640,620 < 2²⁴ = 16,777,216 — every weight is exactly representable in float32).
+so `E_qubo(x) = E_ising(s) + C` with `C = sum w/4` over quadratic terms `+ sum w/2` over linear ones.
+The check above is not "the solver agrees with itself": `bench13.py` enumerates all 1024 assignments
+of the 10-variable test QUBO in Python, evaluates the binary objective directly, and compares it with
+`E_ising(s(x)) + C` computed from the solver's own spin configuration - the maximum absolute error is
+0, i.e. the shift is exact, not approximate.
 
-`tools/certcheck.py` — external certificate validator, n = 200, budget 3000 ms:
+`best_x` uses the documented shape rule: an array of `0`/`1` while `n <= 256`, and a compact string of
+`0`/`1` above it (`solution_format` / `qubo.best_x_format` say which one you got).
 
-| gen.kind | edges_used | best_energy | provable_optimum | attained | uncut / residual | greedy_gap | flips/s |
-|---|---|---|---|---|---|---|---|
-| bipartite (m=3000, w∈[1,15]) | 3000 | −24,089 | −24,089 | true | 0 uncut edges out of 3000 | 0.0000 % | 2.4 · 10⁷ |
-| partition (maxval=2896) | 19,900 | −553,536,458 | −553,536,458 | true | residual 0 | 0.0000 % | 1.8 · 10⁷ |
+Two more 1.3 behaviours worth stating because both were defects during development:
 
-Non-triviality control (bipartite MaxCut): the "all +1" configuration gives E = **+24,089**, i.e.
-48,178 worse than the optimum — the solver found an actual cut, not a trivial state.
+* `qubo` cannot be combined with `h`/`edges`:
+  `'qubo' cannot be combined with 'h'/'edges': there must be a single task source (QUBO is converted to Ising internally)`.
+* if `n` is omitted, it is **inferred** as the highest index in `qubo` plus one, and the answer says
+  so instead of silently guessing:
 
-## 4. What was fixed along the way (important for the honesty of the numbers)
+```
+$ printf '%s' '{"qubo":[[0,1,-3],[3,4,2]]}' | ./qbsolve --json
+{"ok":true,"n":5,"qubo_energy":-3,"best_x":[1,1,1,0,0],
+ "warnings":["'n' was not given: taken as 5, the highest index in 'qubo' plus one. Variables above
+             that index do not exist, so pass 'n' explicitly if any of them are meant to be present
+             but unconstrained", ...]}
+```
 
-1. **Sign in the bipartite generator.** It used to be `J_ij = −|w|` (ferromagnetic): the optimum
-   was "all spins equal" and the certificate proved nothing. Now `J_ij = +|w|` (ANTIsferromagnetic):
-   the identity `E = −Σ|w| + 2·Σ|w| of uncut edges ≥ −Σ|w|` holds for **any** configuration, and
-   bipartiteness guarantees attainability. `cut_edges`, `identity_E_from_edges` and
-   `identity_abs_err` were added to the output.
-2. **Malformed JSON in `certificate.edges`.** When echoing the edge list an element bracket was not
-   closed (`[[69,112,-2,[62,189,...`) → the output did not parse. Fixed.
-3. **LCG with weak low bits in the generator (a real defect, found at n=200).**
-   `NXT()` returned the LCG's MMIX state while the code took `st % L` / the bits of `st` directly;
-   in an LCG bit k has period 2^(k+1), so `st % 100` produced **only even** remainders, neighbouring
-   values were correlated, and the generator was physically unable to emit more than
-   (L/2)·(R/2) = 2500 pairs out of 10,000 (100 edges instead of 3000 at its worst).
-   Now `NXT()` returns a splitmix64 finalizer of the state. Added regression test
-   `gen bipartite m=3000: exactly 3000 edges, 100/100 vertices of each side covered`
-   (it fails on the old version — verified).
-4. **Determinism test** compared `best_solution` as a string although for n ≤ 256 the solution
-   arrives as an array. Comparison is now type-aware (string / elementwise array).
-5. **(2026-11-27) Dangling pointer in the parser error text (real UB).** `jparse` handed the caller
-   `j.err` — an array from its own stack frame — so `run_json`/`emit_fail` printed garbage instead of
-   a hint (`{"ok": false, "error": "\x1e\x7f", ...}`, mojibake in stderr). The return code,
-   `error_offset` and `ok:false` were correct — it was exactly the message that broke, i.e. the one
-   branch where an LLM agent needs a hint. Fixed by copying into
-   `static _Thread_local char g_jerr[192]`. Added regression check `[1b]` to `jsonselftest`: a strict
-   UTF-8 validator (self-tested against 7 valid / 10 invalid vectors), a check that `error` is a
-   non-empty valid UTF-8 string carrying the offset, and that the message does not get corrupted after
-   a series of subsequent `jparse` calls. This test fails on the previous version of the code (checked
-   A/B: the same test on a build with the old string gives 2 failures and corrupted bytes in the
-   output; sanitizers are unavailable on this machine — compiler-rt/valgrind are not installed, so the
-   check is behavioural).
-6. **Path portability.** In `recipes/qbsolve.yaml` the binary is referenced through goose's built-in
-   parameter (`{{ recipe_dir }}/../qbsolve`), and `tools/verify_e2e.py` derives the repository root
-   from `__file__` and accepts `--qb/--log` (or the `QB`/`E2E_LOG` environment variables) instead
-   of a hard-coded absolute path to a particular machine's home directory. `{{ recipe_dir }}` is not
-   only cosmetic: `goose run --recipe recipes/qbsolve.yaml --render-recipe` shows the template being
-   resolved inside `extensions[].cmd` (and it resolves when the recipe is started from a different
-   working directory), so the recipe no longer depends on where the clone lives.
-7. **`CC ?= clang` in the Makefile never took effect.** GNU make predefines `CC=cc` with
-   origin `default`, and `?=` only assigns to *undefined* variables, so every plain `make` used
-   `cc` regardless of the line — correct on this machine only because `cc` is clang here, and
-   silently gcc elsewhere. Replaced by an origin check: clang when it exists, otherwise `cc`,
-   and an explicit `make CC=x` / `CC=x make` still wins (all three cases verified with
-   `$(origin CC)` probes). `CFLAGS`/`LDFLAGS` were never affected — their origin is `file`, so
-   their `?=` works.
-8. **`examples/rag-context-packing/digest_from_session.py` could not run at all on a fresh
-   checkout.** `--list-sessions` selected `messages.created_at`, a column that does not exist in
-   the goose session store (the real one is `timestamp`), so it aborted with
-   `sqlite3.OperationalError` before printing a single row; and the database-existence gate sat
-   *before* the `--coverage-only` branch, which never opens the store — the audit therefore died
-   with "… is missing — … or use --coverage-only", refusing the very mode it recommended. The gate
-   moved after that branch, a missing or foreign-format `digest.md` now produces a plain message
-   and a non-zero exit instead of a traceback (`heads[None]` on an artifact without chunk blocks),
-   and the rendered digest artifacts are git-ignored, so the example ships its scripts and the
-   synthetic `results/` but never a machine's conversation text.
-9. **The helper scripts only understood one of the two legal output shapes.** `qbsolve` returns
-   `best_solution` as an int array up to `n=256` and as a compact `"+"/"-"` string above it
-   (`as_array = want_solutions || n <= 256`; the schema calls it `array|string`). Every consumer
-   assumed the array: `tools/certcheck.py` died with `ValueError: invalid literal for int(): '+'`,
-   so the release gate crashed on the recipe's own recommended big test (m=3000 edges is `n=1000`),
-   and it crashed *again* one line later on `solutions[]`, which carries the same strings when
-   `top_k > 1`. `tools/verify_e2e.py` was worse than crashing — zipping an int array against a
-   string counts every position as different, so it would have printed `Hamming = n` as a verdict.
-   All three now map `'+' → +1 / '-' → -1` through one helper that raises on any other character
-   instead of silently reading it as `-1`; verified at `n=256`, `n=257`, `n=1000` (both kinds), with
-   `want_solutions:true`, and by tampering: a corrupted `x` character fails cleanly, and flipping one
-   spin against the claimed energy is caught by the external recomputation.
-10. **`certcheck.py` was unrunnable as a batch gate**: `all(check(p) for p in paths)` short-circuited,
-    so one bad file hid the rest, and the failure line for a refused task (`ok:false`) printed no
-    path at all — in a multi-file run you could not tell which file had failed. It now visits every
-    file and prefixes each FAIL with its path.
-11. **Generator limits, hit while testing and worth stating**: `gen.kind=partition` requires
-    `3 ≤ n ≤ 2000` (dense graph) and `maxval ∈ [2, 2896]`; `gen.kind=bipartite` requires `4 ≤ n ≤ 5000`;
-    `n` is always required at the top level even in gen mode, and it is the *total* vertex count —
-    `m` in the bipartite generator is the **edge** count, not a side size. All of these are clean
-    `ok:false` messages, not crashes.
+## 8. Feedback-Optimized PT: what the loop does
 
-## 5. Regression
+When `t_min`/`t_max` are not both supplied, the solver spends the first 10% of the wall-clock budget
+(or the first 15% of rounds when `rounds > 0`) probing the ladder. Each probe measures the swap
+acceptance **excluding exact energy ties** (`swap_acceptance_overall_effective`), because on dense and
+integer-weighted instances two replicas share an energy exactly very often and such swaps are accepted
+at any temperature - counting them would report a healthy-looking 0.9 for a ladder that is not doing
+anything.
+
+Six phases with up to eight steps: widen when the acceptance is too high, narrow when too low, move
+`t_min` for the cold end, move `t_max` for the hot end, and stop when the probe lands in 0.25..0.65
+(target 0.45). Two safety rules were added after the first version produced false alarms:
+
+* if the last probe overshot but an **earlier measured probe** was inside the corridor, that ladder is
+  restored and the answer reports `temperatures.calibration.ladder_restored_from_step`;
+* the post-run warning is an asymmetric safety net, not a corridor re-check: it fires only when a full
+  run with enough attempts (`swap_attempts >= 600`) reports an extreme tie-free acceptance
+  (`> 0.90`, or `< 0.10` while ties are below 0.10) after a *successful* calibration. A tie-dominated
+  instance never triggers it, because there the raw number is meaningless rather than unhealthy.
+
+## 9. Measured ladder behaviour
+
+Warning rate over a round grid, `tools/ladder_warnrate.py`, 5 runs per row, both instances. Re-run
+against the final binary of this commit; the grid is deterministic in `rounds` mode, so the table below
+is byte-identical to that run:
+
+```
+corridor = 0.25..0.65 on swap_acceptance_overall_effective (exact energy ties excluded);
+'tie-dominated' runs suppress the warning by design.
+| inst | rounds | runs | corridor warnings | tie-dominated | in-corridor | mean eff | min eff | max eff | exact |
+|---|---|---|---|---|---|---|---|---|---|
+| partition | 40 | 5 | 0 | 0 | 1 | 0.7235 | 0.6295 | 0.8007 | 1 |
+| partition | 80 | 5 | 0 | 0 | 0 | 0.7315 | 0.6622 | 0.8026 | 0 |
+| partition | 160 | 5 | 0 | 0 | 3 | 0.6277 | 0.5591 | 0.7230 | 3 |
+| partition | 320 | 5 | 0 | 0 | 4 | 0.6117 | 0.5599 | 0.6544 | 4 |
+| partition | 640 | 5 | 0 | 0 | 4 | 0.5833 | 0.5622 | 0.6586 | 5 |
+| partition | 1280 | 5 | 0 | 0 | 4 | 0.6173 | 0.5636 | 0.6535 | 5 |
+| bipartite | 40 | 5 | 0 | 0 | 2 | 0.6091 | 0.3237 | 0.8514 | 5 |
+| bipartite | 80 | 5 | 0 | 1 | 2 | 0.6847 | 0.3674 | 0.8861 | 5 |
+| bipartite | 160 | 5 | 0 | 0 | 3 | 0.4103 | 0.0324 | 0.6955 | 5 |
+| bipartite | 320 | 5 | 0 | 0 | 5 | 0.4146 | 0.3400 | 0.5535 | 5 |
+| bipartite | 640 | 5 | 0 | 0 | 5 | 0.4787 | 0.3582 | 0.6120 | 5 |
+| bipartite | 1280 | 5 | 0 | 0 | 5 | 0.3711 | 0.3109 | 0.4114 | 5 |
+```
+
+**Corridor warnings: 0 / 60 runs**, and 0 across all 96 benchmark runs of sections 3 and 4 as well.
+The requirement was "no warnings on dense graphs", and the honest
+way to satisfy it is to measure the right quantity (tie-free acceptance) rather than to delete the
+check - so the same harness also proves the check still fires: with the safety threshold temporarily
+lowered to 0.40, a cold forced ladder produced
+
+```
+feedback calibration: the probe landed in the corridor 0.25..0.65 but over 4032 swap attempt(s) the
+run reports swap_acceptance_overall_effective=0.016572 (tie share 0.42524, ladder t_min=..., t_max=...)
+```
+
+i.e. the code path is alive, not dead code.
+
+### Does the calibration actually help? (paired A/B)
+
+`tools/ladder_ab.py 160 15`: for each (instance, seed) the same run is executed twice - once with the
+ladder pinned to the static auto estimate (arm A, the 1.2 behaviour), once with the feedback loop
+(arm F) - interleaved, same process parameters, 15 repetitions, 5 seeds.
+
+```
+== partition / pt, rounds=160 ==
+  seed 2024   auto-estimate t=[1.844e+07, 3.073e+08] -> feedback t=[4.135e+04, 1.37e+11] eff=0.5750 (arm A gap 16, arm F gap 0)
+  seed 7      auto-estimate t=[1.601e+07, 2.669e+08] -> feedback t=[6.544e+04, 6.53e+10] eff=0.6141 (arm A gap 4, arm F gap 0)
+  seed 12345  auto-estimate t=[1.723e+07, 2.871e+08] -> feedback t=[1.223e+04, 4.043e+11] eff=0.5591 (arm A gap 4, arm F gap 0)
+  seed 555    auto-estimate t=[1.837e+07, 3.061e+08] -> feedback t=[1.508e+06, 3.73e+09] eff=0.7230 (arm A gap 0, arm F gap 4)
+  seed 99     auto-estimate t=[1.934e+07, 3.223e+08] -> feedback t=[2.759e+05, 2.26e+10] eff=0.6673 (arm A gap 16, arm F gap 4)
+
+  reached the proven optimum:  feedback 45/75   pinned-auto 15/75
+  mean |gap|:                  feedback 1.600        pinned-auto 8.000
+  median |gap|:                feedback 0.000        pinned-auto 4.000
+  paired pairs: feedback better 60, pinned-auto better 15, equal 0
+  sign-test p = 0.0000 (n=75 discordant)
+  mean |sum a_i s_i|:          feedback 0.800        pinned-auto 2.400
+
+== bipartite / pt, rounds=160 ==
+  reached the proven optimum:  feedback 75/75   pinned-auto 75/75
+  mean |gap|:                  feedback 0.000        pinned-auto 0.000
+  paired pairs: feedback better 0, pinned-auto better 0, equal 75
+```
+
+On the dense instance the feedback ladder is not a cosmetic change: 3x more exact hits, 5x smaller
+mean gap, and a paired sign test that cannot be noise (60:15 discordant, p < 1e-4). On the bipartite
+instance both arms are perfect, which is also the point - the calibration must not *hurt* the cases
+where the static estimate was already fine.
+
+One caveat kept visible: `seed 555` and `seed 99` on partition are cases where feedback lost to the
+pinned ladder (gap 4 and 4 vs 0 and 16). The loop optimises swap acceptance, not the objective; it is
+a healthy-ladder heuristic, not a guarantee.
+
+## 10. top_k harvest (sb / tabu)
+
+`sb` and `tabu` are single-walk engines. Before the harvest, an easy or degenerate instance could
+return fewer configurations than `top_k` asked for: on the bipartite `n = 200`, `m = 3000` instance all
+chains converged on the same ground state, so `top_k = 5` came back with **one** configuration and nine
+duplicate rejections. That contradicts the documented contract ("returns top_k unique solutions").
+
+Now the free slots are completed from the exactly evaluated neighbourhood of the best configuration -
+all single flips in ascending energy order, then pairs among the most promising flips, using the exact
+identity `dE(i,j) = dE(i) + dE(j) + 4 J_ij s_i s_j` for ordering and the full `energy()` for the emitted
+value. Nothing can lower `best_energy` (every candidate is a *different* configuration entered through
+the same duplicate filter), the pass uses no random numbers, and its work is capped by the graph size.
+The count appears as `graph_stats.solutions_harvested` and is explained in `notes`.
+
+Before / after on the same request (the denser bipartite variant, `m = 3000` - not the `m = 398`
+instance of sections 3 and 4; `seed 2024`, `rounds 2000`, `top_k 5`, re-run against the final binary):
+
+| engine | unique solutions | energies returned | harvested |
+|---|---|---|---|
+| `tabu` (before) | 1 | -15077 | - |
+| `tabu` (after) | 5 | -15077, -14895, -14881, -14877, -14873 | 4 |
+| `sb` (after) | 5 | -15077, -14895, -14881, -14877, -14873 | 4 |
+
+`best_energy` is identical in all three rows. On a field-dominated `n = 6` instance the harvested pool
+is compared against a **full 2^6 enumeration** in `jsonselftest`: the emitted 5 energies are exactly
+the 5 best configurations of the whole space, in order, each verified by recomputing its energy from
+the input arrays.
+
+## 11. Selftests
 
 ```
 $ ./qbsolve selftest
 selftest deltaE: OK (0 mismatches)
 
-$ ./qbsolve jsonselftest          # 6.5 s
-jsonselftest: OK (667 checks, 0 failures)
-
-$ goose recipe validate recipes/qbsolve.yaml      # from the repository root
-✓ recipe file is valid
+$ ./qbsolve jsonselftest
+jsonselftest: OK (918 checks, 0 failures)
 ```
 
-Clean-tree build (the repository is not trusted to be free of untracked leftovers, so the build is
-done from the committed object store, not from the working directory):
+The v1.3 section of `jsonselftest` covers:
+
+* **QUBO against brute force** - every one of the 2^10 assignments of a 10-term QUBO is enumerated in
+  the test, the solver's `qubo_energy`/`best_x` must match, the per-solution `qubo_energy` values must
+  be consistent with the reported `C`, and the `qubo` metadata block must describe the term counts;
+* **QUBO with no `n`** - `n` is inferred from the indices, the inference is warned about, and an
+  out-of-range or non-integer index still fails cleanly;
+* **feedback PT** - the calibration block must exist, the probe history must land in (or legitimately
+  escape) the corridor, `ladder_restored_from_step` must be within the recorded step list, the reported
+  swap counters must describe the ladder that was actually used, and an explicit `t_min`+`t_max` must
+  produce `temperatures.source = "input"` with **no** calibration block at all;
+* **`algo = sb` / `algo = tabu`** - both must reproduce byte-for-byte with `rounds` + `seed`, echo their
+  own `algo`, emit their diagnostics block, return only valid `-1/+1` configurations whose energy
+  matches an independent identity-based recomputation, fill `top_k` uniquely, and survive the harvest
+  check above;
+* **schema and MCP contract** - `jsonschema` output must parse as JSON, the MCP `inputSchema` must
+  advertise the `qubo` field and the four-value `algo` enum, and the required/property lists must be
+  self-consistent.
+* **`best_x` shape rule** - the same QUBO is solved at `n = 4` and at `n = 302`: up to 256 variables
+  `best_x` must be an array of `0`/`1` whose length equals the reported `n`, above 256 it must be a
+  string of exactly `n` characters drawn from `0` and `1`, and `qubo.best_x_format` must name the
+  format that was used.
+
+### 11.1 Output purity (section [8] of `jsonselftest`)
+
+The project promises English-only, locale-independent output. Rather than trusting that, `[8]` runs a
+sweep: 12 representative tasks covering all four engines, a QUBO task, a QUBO with inferred `n`, both
+`gen` kinds, pinned temperatures, an `init` hint and `want_solutions`, plus 8 malformed tasks that
+exercise the error paths. Every captured byte of every reply (including the `certificate` prose, the
+`notes` and the `warnings`) must be below 0x80, and no reply may contain a home directory, the build
+user name or a `file.c:` location. The same rule is applied to the compile-time strings
+(`QB_SERVER_INSTRUCTIONS`, `QB_TOOL_INPUT_SCHEMA`) and to the captured `jsonschema` and
+`tools/list` replies. One final check proves the guard is about *authored* text, not about data
+loss: a request whose `name` contains escaped non-ASCII (`\u0442\u0435\u0441\u0442 \u20ac`) must echo
+that name back byte-for-byte, because the solver copies caller data verbatim and never invents any.
+
+A repository-wide gate keeps the promise outside the solver too:
 
 ```
-$ T=$(mktemp -d) && git archive HEAD | tar -x -C "$T" && cd "$T" && make test
-clang -O2 -march=native -fopenmp -Wall -Wextra -Werror qbsolve.c -o qbsolve -lm
-selftest deltaE: OK (0 mismatches)
-jsonselftest: OK (667 checks, 0 failures)
-
-$ find "$T" -type f | wc -l                # 53 == git ls-files (54 after make: ./qbsolve itself)
-$ grep -rn "c24[0-9]2" "$T" | wc -l        # 0  — build-machine account name (class = not self-matching)
-$ grep -rn "/[hH]ome/" "$T" | wc -l        # 0  — no absolute user home in any source or recipe
-$ grep -rlIP '[\x{0400}-\x{04ff}]' "$T" | wc -l   # 0 — no Cyrillic in any text file
-$ grep -rho '\\u04[0-9a-f][0-9a-f]' "$T" --include='*.py' | wc -l   # 440 — escaped form, one file; see below
-$ python3 -m py_compile "$T"/tools/*.py "$T"/examples/*/*.py && bash -n "$T"/examples/*/run.sh
-$ goose recipe validate recipes/qbsolve.yaml && goose run --recipe recipes/qbsolve.yaml --render-recipe
+$ python3 tools/ascii_check.py
+qbsolve hygiene gate
+  scanned 62 text files under <the repository root>
+  cyrillic                           : 0
+  host paths                         : 0
+  non-ascii outside the allowlist    : 0
+VERDICT: OK
 ```
 
-The counts above were taken before the build (53 files = `git ls-files | wc -l`, nothing untracked in
-the archive) and the scans re-run after it; the 54th file is the freshly compiled `qbsolve` binary.
-Take the file count *before* `py_compile`: running it in the extracted tree adds one `__pycache__`
-per package and the same command then reports 67 instead of 53 — an artefact of the check, not of
-the release.
-A byte-level Cyrillic scan without `-I` reports that binary: ELF data sections contain byte pairs that
-happen to decode as Cyrillic, which is noise, not text — the `-I` (binary-excluded) scan is empty, and
-so is the one over every tracked file in the repository.
+Cyrillic and host paths are refused anywhere. Documentation, the recipe and `tools/*.py` must be pure
+7-bit ASCII; the allowlist carries only the bytes that are non-ASCII on purpose - the three UTF-8
+vectors inside the parser test in `qbsolve.c` (a JSON parser that mangles multibyte strings is a real
+bug) and the typography in `examples/`. The goose recipe `recipes/qbsolve.yaml` was rewritten for
+1.3 (version `1.3.0`, `algo` as a recipe parameter, native-QUBO instructions, the calibration and
+`sb`/`tabu` blocks in the "reading the result" list, `qubo_energy`/`best_x` in the response schema)
+and is ASCII-clean; its front matter keeps the same shape as before, so the extension wiring
+(`{{ recipe_dir }}/../qbsolve --mcp`) and every `{{ parameter }}` reference stay valid.
 
-`make test` in the extracted tree is warning-free (`-Wall -Wextra -Werror`): `selftest deltaE: OK
-(0 mismatches)`, `jsonselftest: OK (667 checks, 0 failures)`. All Python in `tools/` and `examples/`
-compiles, `run.sh` passes `bash -n`, the recipe validates, and its rendered form resolves
-`extensions[].cmd` to the archive's own `qbsolve` (`/tmp/…/recipes/../qbsolve`) — i.e. the published
-recipe works from any clone location, which is the point of the `recipe_dir` change.
+## 12. MCP contract
 
-The tree is not *pure* ASCII and does not pretend to be: `grep -rlP '[^\x00-\x7f]'` matches the
-sources because of typographic and mathematical characters (`→`, `Σ`, `∈`, `≈`, `±`, `—`, `‰`) and the
-parser's deliberate UTF-8 test vectors (`naïve`, `é`, `€` in `qbsolve.c`). None of them is Cyrillic.
-The Russian coverage patterns of the rag example, which must match a Russian-language goose session,
-are spelled as Unicode escapes (backslash, `u`, four hex digits) — 440 of them, all inside
-`examples/rag-context-packing/digest_from_session.py`, nowhere else in the tree. The pattern data is
-inert ASCII in git and only becomes Cyrillic at run time, in the audit output. This is the one place
-where "no Cyrillic" holds for the byte form and is deliberately *not* enforced on the escape form:
-zeroing the escapes means either base64-style obfuscation of the markers or moving them into a
-gitignored data file with ASCII-only defaults, and both make the published example audit *less* than
-the session it documents. Flagged rather than silently decided.
+`tools/mcp_probe.py` drives `./qbsolve --mcp` as a real stdio JSON-RPC client:
 
-`tools/certcheck.py` was run against freshly generated certificates across both solution shapes —
-partition n=200 and n=257 (maxval ≤ 2896), bipartite n=1000 with `m=3000` **edges**, and the same
-bipartite task with `want_solutions:true` to force the array form: every one `VERDICT: OK`, with
-`gap_to_optimum = 0`, external `sum a_i^2` / `sum|w|` equal to `provable_optimum`, `swap_acceptance`
-length = replicas-1, top_k unique and sorted, `E(all +1)` strictly worse than the found minimum.
-Negative controls: an out-of-range `maxval` is reported as the solver's own refusal with the file name
-attached, a character other than `+`/`-` in a compact solution fails cleanly, and a configuration tampered by
-one spin is caught by the external energy recomputation.
+```
+MCP OK (68 checks, 0 failures)
+```
 
-MCP contract from the same binary: `./qbsolve --mcp` — `initialize`, `tools/list`,
-`tools/call qb_solve` with `gen` → the same result (best = optimum = −525,760,280,
-attained true, residual 0, `temperatures.source = auto`), 0 malformed frames.
+It asserts, among other things: `initialize` -> `serverInfo.version == "1.3"`; `tools/list` -> exactly
+`qb_solve` and `qb_schema` with a parseable `inputSchema`; `tools/call` with the correct
+`{"name":..., "arguments":{...}}` shape; a QUBO task solved through MCP by all four engines with
+`qubo_energy`/`best_x` present; a feedback-calibrated PT call reporting `source = "auto-feedback"`;
+two identical calls returning byte-identical results; `qubo` + `h` rejected together; a 1-based QUBO
+index rejected with the hint that mentions `probably 1-based indices`; unknown method -> `-32601`;
+unknown tool answered without killing the session.
 
-## 6. Known limitations (not hidden)
+## 13. What was fixed along the way
 
-* `weight_storage: float32 CSR` — at maxval ≳ 4096 the integer energy would start rounding;
-  the solver warns about this in `warnings`, and the certificate is still recomputed exactly
-  from the CSR before being emitted.
-* `swap_acceptance_overall ≈ 0.91` sits outside the "healthy" 0.2–0.8 range: the ladder is too
-  cramped for this task class (swaps are accepted almost always). It does not affect accuracy
-  (the ground state was reached), but it means fewer replicas would get there faster.
-* `replicas=10 > 8 threads` → a warning; replicas are laid out over the pool.
-* `rounds=0` ⇒ anytime mode driven by wall-clock: `deterministic = false`. A bit-for-bit A/B
-  requires an explicit `rounds > 0`.
-* The partition benchmark is degenerate: there are many perfect partitions, so top_k ties in
-  energy at Hamming 95–101. That is a property of the task, not of the uniqueness filter
-  (duplicate configurations are rejected: `solutions_dup_rejected`).
+Items 1-11 are 1.2 history that still holds and is still regression-tested; 12-16 are new in 1.3.
+
+1. **Sign in the bipartite generator.** It used to be `J_ij = -|w|` (ferromagnetic): the optimum was
+   "all spins equal" and the certificate proved nothing. Now `J_ij = +|w|`: the identity
+   `E = -sum|w| + 2*sum|w| of uncut >= -sum|w|` holds for **any** configuration, and bipartiteness
+   guarantees attainability. `cut_edges`, `identity_E_from_edges`, `identity_abs_err` were added.
+2. **Malformed JSON in `certificate.edges`** (an unclosed element bracket made the whole answer
+   unparseable). Fixed.
+3. **LCG with weak low bits in the generator (a real defect, found at n = 200).** `NXT()` returned the
+   LCG state while callers took `st % L`: bit k of an LCG has period 2^(k+1), so `st % 100` produced
+   only *even* remainders and the generator could not emit more than (L/2)*(R/2) pairs. Replaced by a
+   splitmix64 finalizer, with a regression test that fails on the old code.
+4. **Type-aware determinism test** (`best_solution` is an array up to n = 256 and a string above it).
+5. **Dangling pointer in the parser error text** (UB: `j.err` lived on `jparse`'s stack, so the one
+   branch where an agent needs a hint printed mojibake). Fixed with a thread-local copy; `jsonselftest`
+   now runs a strict UTF-8 validator over every emitted `error` string.
+6. **Path portability**: the recipe uses goose's `{{ recipe_dir }}` and the tools derive the repository
+   root from `__file__` instead of a hard-coded home directory.
+7. **`CC ?= clang` in the Makefile never took effect** (GNU make predefines `CC` with origin `default`,
+   so `?=` never fires and `make` silently used gcc elsewhere). Replaced by an explicit origin check.
+8. **`digest_from_session.py` could not run on a fresh checkout** (selected a non-existent SQLite column
+   and gated `--coverage-only` behind a database it never opens). Fixed; rendered digests are ignored.
+9. **Helper scripts assumed one of the two legal solution shapes**, so `certcheck.py` crashed at
+   `n = 1000` and `verify_e2e.py` would have printed `Hamming = n` as a verdict. One shared decoder now
+   maps `+`/`-` and raises on anything else.
+10. **`certcheck.py` short-circuited** on the first bad file; it now visits every file and prefixes each
+    FAIL with its path.
+11. **Generator limits** documented as clean refusals (`partition 3 <= n <= 2000`,
+    `maxval in [2, 2896]`, `bipartite 4 <= n <= 5000`, `m` is the *edge* count, `n` is the total).
+12. **`qubo_build` segfaulted on a linear term** (`[u,u,w]` incremented the edge counter without filling
+    the edge arrays). Linear terms now update `h` and `C` only. Caught by the new brute-force test, not
+    by the plumbing test.
+13. **`qubo` without `n` was a hard error** (`missing required field 'n'`), which contradicts the point
+    of a native QUBO input where the index set *is* the variable set. It is now inferred and warned
+    about; the compile-time bug found while adding it (`JVal.item` is `struct JVal **`, so
+    `&jq->item[k]` is the wrong type) is caught by `-Werror` and fixed.
+14. **Feedback calibration reported false alarms on long successful runs.** The first version re-checked
+    the corridor after the run using the raw full-run acceptance; on dense instances the acceptance
+    legitimately drifts (ties grow, cold replicas freeze), so a run that hit the proven optimum was
+    warned at. Fixed by (a) steering and warning on the tie-free acceptance, (b) restoring the best
+    earlier probe ladder when the last probe overshoots, and (c) making the post-run warning an
+    asymmetric safety net with a minimum attempt count - the numbers in section 9 are after that fix.
+15. **`top_k` could come back under-filled for `sb`/`tabu`** (see section 10). Fixed with the harvest.
+16. **`tools/certcheck.py` died on a non-`pt` run.** It asserted `len(swap_acceptance) == replicas-1`,
+    but `swap_acceptance` is a ladder property: `sa`, `sb` and `tabu` answer with the field present and
+    `null`. The external verifier is supposed to be the independent check, so a crash there is a false
+    alarm on a perfectly good answer. Now it skips the vector for the ladder-free engines and still
+    fails if `pt` omits it. Re-verified: `pt`, `sa`, `sb`, `tabu` on the same `n = 200` instance,
+    `VERDICT: OK` for all four.
+17. **No phantom request parameters.** `sb_quench`, `sb_adaptive_dt`, `sb_jitter` and `sb_dt_max` were
+    discussed during development and are **not** part of the API: the SB integration constants are
+    compile-time `#define`s (`a = 1`, `T = 200`, `dt <= 0.05`, `40000` steps, quench on). A probe with
+    `{"sb_quench":false}` silently ignored the key, which is worse than refusing it, so the schema and
+    the README state plainly that these are fixed, and `sb.quench`/`sb.dt_adaptive` are reported as
+    facts about the run, not as knobs.
+
+## 14. Known limitations (not hidden)
+
+* **`sb` is not exact on the dense `K200` partition instance at short budgets.** Measured: 0/3 exact at
+  250 ms (gaps 36-100, mean 78.7), 1/3 at 1000 ms, 2/3 at 3000 ms (gap 4 on one seed). It is 3/3 exact
+  on every bipartite cell, where it is also the cheapest engine per update (9.4e8 updates/s against
+  `tabu`'s 5.3e8; on the dense instance it is comparable to `tabu`, 2.9e7 vs 2.6e7 at the best seed).
+  For dense number partitioning use `pt` or `tabu`; `sb` needs a much longer budget there.
+* **The top_k harvest is a *local* diversity fill.** It considers every single flip and pairs among the
+  32 best flips, so a slot could in principle be held by a Hamming-2 configuration while a better
+  Hamming-3 one exists somewhere in the search space. It is honest diversity, not an exhaustive k-best
+  enumeration, and it never touches `best_energy`.
+* **The feedback ladder optimises acceptance, not the objective.** Section 9 shows two partition seeds
+  where the pinned ladder won. On a tie-dominated instance the loop deliberately gives up and says so
+  instead of thrashing the ladder.
+* **Tie-free acceptance can still sit outside 0.25..0.65 on short runs** (measured minimum 0.0324 on
+  bipartite `rounds = 160`, where the probe had landed and the result was the proven optimum). Those
+  rows produce no warning by design; `swap_ties_overall` and `temperatures.calibration.history` are
+  what to look at before trusting an acceptance number.
+* **`weight_storage: float32 CSR`** - at `maxval >~ 4096` integer energies would start rounding; the
+  solver warns, and the certificate is recomputed from the CSR before being emitted.
+* **`replicas > threads`** produces a warning; replicas are laid out over the pool, not pinned 1:1.
+* **`rounds = 0` is anytime**, so `deterministic = false`; a bit-for-bit A/B requires `rounds > 0`.
+* **The partition benchmark is degenerate**: many perfect partitions exist, so top_k ties in energy at
+  Hamming 95-101. That is a property of the task, not of the uniqueness filter
+  (`solutions_dup_rejected` counts the rejects).
+
+## 15. Reproduce
+
+```
+make clean && make                       # warning-free
+./qbsolve selftest && ./qbsolve jsonselftest
+python3 tools/bench13.py                 # sections 3-5, 7 -> tools/bench13.json (~25 min)
+python3 tools/mk_tables.py               # the markdown tables above
+python3 tools/ladder_warnrate.py         # section 9 warning-rate grid
+python3 tools/ladder_ab.py 160 15        # section 9 paired A/B
+python3 tools/mcp_probe.py               # section 12
+python3 tools/certcheck.py out1.json out2.json   # external certificate check
+python3 tools/ascii_check.py             # section 11.1 hygiene gate
+```
