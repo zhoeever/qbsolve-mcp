@@ -105,7 +105,27 @@ Non-triviality control (bipartite MaxCut): the "all +1" configuration gives E = 
 6. **Path portability.** In `recipes/qbsolve.yaml` the binary is referenced through goose's built-in
    parameter (`{{ recipe_dir }}/../qbsolve`), and `tools/verify_e2e.py` derives the repository root
    from `__file__` and accepts `--qb/--log` (or the `QB`/`E2E_LOG` environment variables) instead
-   of a hard-coded absolute path to a particular machine's home directory.
+   of a hard-coded absolute path to a particular machine's home directory. `{{ recipe_dir }}` is not
+   only cosmetic: `goose run --recipe recipes/qbsolve.yaml --render-recipe` shows the template being
+   resolved inside `extensions[].cmd` (and it resolves when the recipe is started from a different
+   working directory), so the recipe no longer depends on where the clone lives.
+7. **`CC ?= clang` in the Makefile never took effect.** GNU make predefines `CC=cc` with
+   origin `default`, and `?=` only assigns to *undefined* variables, so every plain `make` used
+   `cc` regardless of the line — correct on this machine only because `cc` is clang here, and
+   silently gcc elsewhere. Replaced by an origin check: clang when it exists, otherwise `cc`,
+   and an explicit `make CC=x` / `CC=x make` still wins (all three cases verified with
+   `$(origin CC)` probes). `CFLAGS`/`LDFLAGS` were never affected — their origin is `file`, so
+   their `?=` works.
+8. **`examples/rag-context-packing/digest_from_session.py` could not run at all on a fresh
+   checkout.** `--list-sessions` selected `messages.created_at`, a column that does not exist in
+   the goose session store (the real one is `timestamp`), so it aborted with
+   `sqlite3.OperationalError` before printing a single row; and the database-existence gate sat
+   *before* the `--coverage-only` branch, which never opens the store — the audit therefore died
+   with "… is missing — … or use --coverage-only", refusing the very mode it recommended. The gate
+   moved after that branch, a missing or foreign-format `digest.md` now produces a plain message
+   and a non-zero exit instead of a traceback (`heads[None]` on an artifact without chunk blocks),
+   and the rendered digest artifacts are git-ignored, so the example ships its scripts and the
+   synthetic `results/` but never a machine's conversation text.
 
 ## 5. Regression
 
@@ -119,6 +139,42 @@ jsonselftest: OK (667 checks, 0 failures)
 $ goose recipe validate recipes/qbsolve.yaml      # from the repository root
 ✓ recipe file is valid
 ```
+
+Clean-tree build (the repository is not trusted to be free of untracked leftovers, so the build is
+done from the committed object store, not from the working directory):
+
+```
+$ T=$(mktemp -d) && git archive HEAD | tar -x -C "$T" && cd "$T" && make test
+clang -O2 -march=native -fopenmp -Wall -Wextra -Werror qbsolve.c -o qbsolve -lm
+selftest deltaE: OK (0 mismatches)
+jsonselftest: OK (667 checks, 0 failures)
+
+$ find "$T" -type f | wc -l                # 52 == git ls-files | wc -l: no untracked file leaks in
+$ grep -rn "c24[0-9]2" "$T" | wc -l        # 0  — build-machine account name (class = not self-matching)
+$ grep -rn "/[hH]ome/" "$T" | wc -l        # 0  — no absolute user home in any source or recipe
+$ grep -rlP '[\x{0400}-\x{04ff}]' "$T" | wc -l   # 0  — no Cyrillic in the published tree
+$ python3 -m py_compile "$T"/tools/*.py "$T"/examples/*/*.py && bash -n "$T"/examples/*/run.sh
+$ goose recipe validate recipes/qbsolve.yaml && goose run --recipe recipes/qbsolve.yaml --render-recipe
+```
+
+`make test` in the extracted tree is warning-free (`-Wall -Wextra -Werror`): `selftest deltaE: OK
+(0 mismatches)`, `jsonselftest: OK (667 checks, 0 failures)`. All Python in `tools/` and `examples/`
+compiles, `run.sh` passes `bash -n`, the recipe validates, and its rendered form resolves
+`extensions[].cmd` to the archive's own `qbsolve` — i.e. the published recipe works from any clone
+location.
+
+The tree is not *pure* ASCII and does not pretend to be: `grep -rlP '[^\x00-\x7f]'` matches the
+sources because of typographic and mathematical characters (`→`, `Σ`, `∈`, `≈`, `±`, `—`, `‰`) and the
+parser's deliberate UTF-8 test vectors (`naïve`, `é`, `€` in `qbsolve.c`). None of them is Cyrillic.
+The Russian coverage patterns of the rag example, which must match a Russian-language goose session,
+are spelled as `\uXXXX` escapes; `git grep -l '\\u04'` confines them to
+`examples/rag-context-packing/digest_from_session.py`, so the pattern data is inert ASCII in git and
+only becomes Cyrillic at run time in the audit output.
+
+`tools/certcheck.py` was run against freshly generated certificates (partition n=200 maxval=2896
+seed=42 and bipartite m=3000 seed=7): both `VERDICT: OK`, `gap_to_optimum = 0`, external `sum a_i^2`
+and `sum|w|` equal to `provable_optimum`, `swap_acceptance` length = replicas-1, top_k unique and
+sorted, `E(all +1)` strictly worse than the found minimum.
 
 MCP contract from the same binary: `./qbsolve --mcp` — `initialize`, `tools/list`,
 `tools/call qb_solve` with `gen` → the same result (best = optimum = −525,760,280,
