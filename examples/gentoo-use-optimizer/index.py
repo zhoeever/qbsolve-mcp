@@ -1,7 +1,7 @@
-"""Stage 1: индекс установленных пакетов из /var/db/pkg + сырые зависимости.
+"""Stage 1: index of installed packages from /var/db/pkg + raw dependencies.
 
-Ничего не меняем: только чтение /var/db/pkg, /var/db/repos/*/metadata/md5-cache,
-/var/lib/portage/world, profile-файлов.
+Nothing is changed: read-only access to /var/db/pkg, /var/db/repos/*/metadata/md5-cache,
+/var/lib/portage/world, and the profile files.
 """
 import os, re, glob, json, sys
 
@@ -19,7 +19,7 @@ def read(p, default=""):
         return default
 
 def contents_bytes(d):
-    """реальные байты: portage SIZE (bytes); дополнительно обход stat() по CONTENTS."""
+    """real bytes: portage SIZE (bytes); plus an extra stat() walk over CONTENTS."""
     size = int(read(os.path.join(d, "SIZE"), "0") or 0)
     stat = 0
     for line in read(os.path.join(d, "CONTENTS")).splitlines():
@@ -32,7 +32,7 @@ def contents_bytes(d):
     return size or stat, stat
 
 def pn_of(atom):
-    """cat/pn из атома зависимостей (без версий/слотов/use-deps)."""
+    """cat/pn of a dependency atom (without versions/slots/use-deps)."""
     a = atom.strip()
     while a and a[0] in "=~<>!":
         a = a[1:]
@@ -45,7 +45,7 @@ def pn_of(atom):
         return None
     return a
 
-# ---------- профиль: @system ----------
+# ---------- profile: @system ----------
 def load_system():
     out = set()
     f = "/tmp/system.txt"
@@ -57,7 +57,7 @@ def load_system():
 
 # ---------- profile force/mask ----------
 def profile_chain():
-    """все предки профиля (parent может быть списком), в порядке обхода."""
+    """all profile ancestors (parent may be a list), in traversal order."""
     chain, queue, seen = [], [PROFILE], set()
     while queue:
         p = queue.pop(0)
@@ -71,7 +71,7 @@ def profile_chain():
     return chain
 
 def load_forced():
-    """flags, которые профиль force-ит (их нельзя выключить штатно)."""
+    """flags forced by the profile (they cannot be turned off by normal means)."""
     forced = set()
     for d in profile_chain():
         for name in ("use.force", "package.use.force", "use.stable.force"):
@@ -111,14 +111,14 @@ def md5_entry(cat, pv_pf, repo):
     if not m or not os.path.isdir(base):
         return None
     pn, want = m.group(1), m.group(2)
-    pat = re.compile(rf"^{re.escape(pn)}-(\d.*)$")     # ТОТ ЖЕ pn, иначе catch-all ошибается
+    pat = re.compile(rf"^{re.escape(pn)}-(\d.*)$")     # SAME pn, otherwise the catch-all picks wrong
     cands = [(pat.match(f).group(1), f) for f in sorted(os.listdir(base)) if pat.match(f)]
     if not cands:
         return None
     ge = sorted(c for c in cands if c[0] >= want)
     pick = ge[0][1] if ge else sorted(cands)[-1][1]
     rec = _parse_cache(os.path.join(base, pick))
-    rec["_src"] = f"md5-nearest:{pick} (установлен {pv_pf})"
+    rec["_src"] = f"md5-nearest:{pick} (installed is {pv_pf})"
     return rec
 
 def main():
@@ -158,8 +158,8 @@ def main():
     tot_sf = sum(v["stat_bytes"] for v in pkgs.values())
     diff = sum(1 for v in pkgs.values() if v["bytes"] == 0)
     print(f"installed PFs : {len(pkgs)}   md5-cache raw deps: {n_raw}")
-    print(f"bytes(SIZE)={tot/2**20:.1f} MiB  bytes(stat по CONTENTS)={tot_sf/2**20:.1f} MiB  "
-          f"PFs без SIZE: {diff}")
+    print(f"bytes(SIZE)={tot/2**20:.1f} MiB  bytes(stat over CONTENTS)={tot_sf/2**20:.1f} MiB  "
+          f"PFs without SIZE: {diff}")
     print(f"@system pn    : {len(system)}   forced USE tokens: {len(out['forced'])}")
     print("profile chain :", *profile_chain(), sep="\n   ")
 

@@ -1,31 +1,33 @@
-Эталонный прогон на n = 200 с KNOWN optimum (числовое разбиение, number partitioning).
+Benchmark run at n = 200 with a KNOWN optimum (number partitioning).
 
-Сформулируй и реши: дано 200 случайных весов a_i in [1, 2896], надо разбить их на две группы с
-минимальной разностью сумм. Это ровно энергия Изинга E(s) = (sum a_i s_i)^2 - sum a_i^2 при
-J_ij = 2 a_i a_j, h_i = 0, т.е. полный граф из 19900 связей. Доказанный оптимум: E >= -sum a_i^2,
-достигается тогда и только тогда, когда разность сумм групп равна нулю.
+State and solve the following: given 200 random weights a_i in [1, 2896], split them into two
+groups with the smallest possible difference of sums. This is exactly the Ising energy
+E(s) = (sum a_i s_i)^2 - sum a_i^2 with J_ij = 2 a_i a_j, h_i = 0, i.e. a complete graph of
+19900 couplings. Proven optimum: E >= -sum a_i^2, attained if and only if the difference of the
+two group sums is zero.
 
-Шаги:
-1) Вызови qb_solve ОДНИМ объектом: {"n":200,"gen":{"kind":"partition","minval":1,"maxval":2896},
-   "budget_ms":<бюджет>,"replicas":<реплик>,"seed":2024,"top_k":5}. НЕ передавай h/edges и
-   НЕ передавай t_min/t_max — граф построит решатель, температуры подберутся сами.
-2) Прочитай certificate: provable_optimum, attained, gap_to_optimum, residual_delta, sum_a2,
-   weights_a. best_solution — это ±1: +1 одна группа, -1 другая.
-3) НЕ ДОВЕРЯЙ решателю: пересчитай своей арифметикой через shell+python3
-   (a) sum a_i^2 и сверь с certificate.provable_optimum,
-   (b) E по формуле (sum a_i s_i)^2 - sum a_i^2 по weights_a и best_solution — сверь с best_energy,
-   (c) разность сумм групп |sum a_i s_i| — она должна быть 0, если оптимум взят.
-   Приведи числа, которые получились.
-4) Сделай ВТОРОЙ вызов qb_solve с тем же gen и тем же seed, но budget_ms в 3 раза больше,
-   и скажи прямо: изменился ли best_energy. Если gap_to_optimum уже был 0, объясни, почему
-   улучшения быть не может (оптимум доказан, а не угадан).
-5) Заполни диагностику из ответа решателя: greedy_energy, greedy_gap_pct (и абсолютный разрыв
-   greedy_energy - best_energy, если greedy не взял оптимум), swap_acceptance_overall,
+Steps:
+1) Call qb_solve with a SINGLE object: {"n":200,"gen":{"kind":"partition","minval":1,"maxval":2896},
+   "budget_ms":<budget>,"replicas":<replicas>,"seed":2024,"top_k":5}. Do NOT pass h/edges and
+   do NOT pass t_min/t_max — the solver builds the graph and the temperatures are derived on their own.
+2) Read the certificate: provable_optimum, attained, gap_to_optimum, residual_delta, sum_a2,
+   weights_a. best_solution is ±1: +1 is one group, -1 the other.
+3) DO NOT TRUST the solver: recompute with your own arithmetic via shell+python3
+   (a) sum a_i^2 and compare it against certificate.provable_optimum,
+   (b) E from the formula (sum a_i s_i)^2 - sum a_i^2 using weights_a and best_solution — compare against best_energy,
+   (c) the difference of the group sums |sum a_i s_i| — it must be 0 if the optimum was reached.
+   Report the numbers you actually got.
+4) Make a SECOND qb_solve call with the same gen and the same seed, but 3x the budget_ms,
+   and state plainly: did best_energy change? If gap_to_optimum was already 0, explain why
+   no improvement is possible (the optimum is proven, not guessed).
+5) Fill in the diagnostics from the solver's reply: greedy_energy, greedy_gap_pct (and the absolute
+   gap greedy_energy - best_energy if greedy did not reach the optimum), swap_acceptance_overall,
    swap_acceptance, flips_per_sec, rounds_done, time_budget_met, temperatures.source.
-   Кратко истолкуй: что это говорит про лестницу температур и есть ли претензии к качеству поиска.
-6) objective_value: верни значение целевой функции ИСХОДной задачи — разность сумм групп
-   |sum a_i s_i| (0 = идеальное разбиение), и отдельно укажи сумму меньшей группы.
+   Interpret briefly: what does this say about the temperature ladder, and are there any complaints
+   about search quality?
+6) objective_value: return the objective of the ORIGINAL task — the group-sum difference
+   |sum a_i s_i| (0 = a perfect partition) — and separately state the sum of the smaller group.
 
-В best_solution верни полную конфигурацию ±1 длиной 200. В interpretation честно назови
-число вершин/связей, доказанный оптимум, достигнут ли он, и что это значит для качества
-параллельного отжига на n=200.
+In best_solution return the full ±1 configuration of length 200. In interpretation state honestly
+the number of vertices/edges, the proven optimum, whether it was attained, and what this means for
+the quality of parallel tempering at n=200.

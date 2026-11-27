@@ -1,13 +1,13 @@
-"""Stage 8: V2-модель с поправкой на независимую проверку.
+"""Stage 8: V2 model, corrected against the independent verification.
 
-Независимая симуляция замыкания (sim.py) + обратный индекс (verify.py) показали, что
-3 кандидата отвалиться НЕ могут (их держат установленные пакеты вне @world), ещё один
-нулевого размера:
+The independent closure simulation (sim.py) + reverse index (verify.py) showed that
+3 candidates CANNOT fall off (they are held by installed packages outside @world), and one more
+has zero size:
    dev-libs/gmp     <- dev-libs/mpfr, dev-libs/mpc, app-crypt/swtpm, net-libs/gnutls
    dev-libs/nettle  <- net-libs/gnutls
-   media-libs/dav1d <- media-video/ffmpeg (USE=dav1d, включить нельзя: не флаг world)
-   sys-firmware/seabios <- 0 байт (виртуальная альтернатива ||, реально не установлен как freeing)
-Убираем их из множества кандидатов и пересобираем QUBO.
+   media-libs/dav1d <- media-video/ffmpeg (USE=dav1d, cannot be enabled: not a world flag)
+   sys-firmware/seabios <- 0 bytes (virtual || alternative, not actually installed as a freeing)
+We drop them from the candidate set and rebuild the QUBO.
 """
 import json, os, collections
 
@@ -54,7 +54,7 @@ json.dump(dict(vars=vars_, idx=idx, aux=aux, cand=cand, gated=m["gated"], hard=m
                price=price, units=units, add_cost=add_cost, const_G=const_G, C=C,
                mismatch=m["mismatch"], Q_G={f"{i},{j}": v for (i, j), v in Q.items()}),
           open("/tmp/qbuse/model_v2.json", "w"))
-print(f"V2: кандидатов {len(cand)}, флагов-переменных {n-len(aux)}, aux {len(aux)}, n={n}, рёбер {len(edges)}")
+print(f"V2: candidates {len(cand)}, flag variables {n-len(aux)}, aux {len(aux)}, n={n}, edges {len(edges)}")
 print(f"    const_G={const_G:.0f} C={C:.0f}")
 tot = sum(c["bytes"] for c in cand.values())
-print(f"    потолок (все кандидаты): {tot/2**20:.2f} MiB")
+print(f"    ceiling (all candidates): {tot/2**20:.2f} MiB")

@@ -1,9 +1,9 @@
-"""Stage 4: независимая расшифровка и перепроверка решения qb_solve.
+"""Stage 4: independent decoding and re-verification of the qb_solve solution.
 
-  E(s)  пересчитывается прямо по h/edges,
+  E(s)      is recomputed directly from h/edges,
   G_model = const_G - (E + C),
-  G_true  = прямым перебором кандидатов по ПРАВИЛУ (все держатели выключены И forbid включены),
-            без aux-линеаризации, целочисленными весами w = round(bytes/1024).
+  G_true    is a direct enumeration of candidates by the RULE (all holders off AND forbid on),
+            without aux linearization, with integer weights w = round(bytes/1024).
 """
 import json, sys, random, collections
 
@@ -15,9 +15,9 @@ cand, price, units = m["cand"], m["price"], m["units"]
 const_G, C = m["const_G"], m["C"]
 h, edges, n = inp["h"], inp["edges"], inp["n"]
 FLAGS = [v for v in vars_ if not v.startswith("Y:")]
-W = {a: round(c["bytes"] / units) for a, c in cand.items()}          # то же округление, что в модели
+W = {a: round(c["bytes"] / units) for a, c in cand.items()}          # same rounding as in the model
 B = {a: c["bytes"] for a, c in cand.items()}
-KEEP = {v: price + m["add_cost"].get(v, 0) for v in FLAGS}           # штраф за выключение флага
+KEEP = {v: price + m["add_cost"].get(v, 0) for v in FLAGS}           # penalty for turning a flag off
 
 def energy(s):
     return sum(h[i] * s[i] for i in range(n)) + sum(w * s[i] * s[j] for i, j, w in edges)
@@ -39,12 +39,12 @@ def report(name, s, full=True):
     ok = abs(g_model - g_t) < 1e-9 and not ybad
     if full:
         print(f"\n### {name}")
-        print(f"  E(s) пересчитано python'ом = {e:.2f}   (решатель сообщил тот же слот?)")
-        print(f"  G_model = const_G-(E+C)    = {g_model:.2f} KiB-единиц = {g_model*units/2**20:.2f} MiB-экв net")
-        print(f"  G_true  (по правилу)       = {g_t:.2f}   | расхождение {abs(g_model-g_t):.2e}; aux y корректны: {not ybad}")
-        print(f"  выключено флагов ({len(off)}): {', '.join(off)}")
+        print(f"  E(s) recomputed by python = {e:.2f}   (did the solver report the same slot?)")
+        print(f"  G_model = const_G-(E+C)    = {g_model:.2f} KiB units = {g_model*units/2**20:.2f} MiB-equiv net")
+        print(f"  G_true  (by the rule)      = {g_t:.2f}   | discrepancy {abs(g_model-g_t):.2e}; aux y correct: {not ybad}")
+        print(f"  flags turned off ({len(off)}): {', '.join(off)}")
         d = detached(x)
-        print(f"  освобождено пакетов: {len(d)} = {sum(B[a] for a in d)/2**20:.2f} MiB реальных байт")
+        print(f"  packages freed: {len(d)} = {sum(B[a] for a in d)/2**20:.2f} MiB of real bytes")
         for a in sorted(d, key=lambda a: -B[a]):
             print(f"     + {a:40s} {B[a]/2**20:8.2f} MiB  holders={cand[a]['holders']}")
     return dict(name=name, E=e, G_model=g_model, G_true=g_t, ok=ok, flags=off,
@@ -57,8 +57,8 @@ if len(sys.argv) > 2:
         out[f"rank{i}"] = report(f"qb_solve rank {i} (delta={alt['delta_vs_best']}, H={alt['distance_to_best']})",
                                  alt["solution"])
     ge = sol["greedy_energy"]
-    print(f"\n### жадный baseline решателя: E={ge:.2f} -> net {(const_G-(ge+C))*units/2**20:.2f} MiB-экв "
-          f"(проигрыш к отжигу {(sol['best_energy']-ge):.0f} единиц = {(ge-sol['best_energy'])*units/2**20:.2f} MiB-экв)")
+    print(f"\n### solver's greedy baseline: E={ge:.2f} -> net {(const_G-(ge+C))*units/2**20:.2f} MiB-equiv "
+          f"(loss vs annealing {(sol['best_energy']-ge):.0f} units = {(ge-sol['best_energy'])*units/2**20:.2f} MiB-equiv)")
     json.dump(out, open(f"/tmp/qbuse/decoded_{tag}.json", "w"), indent=1, default=str)
 else:
     random.seed(11)
@@ -68,4 +68,4 @@ else:
         s = [1 - 2 * x[v] for v in FLAGS] + [1 - 2 * (1 if a in detached(x) else 0) for a in
                                              [k for k in aux]]
         worst = max(worst, abs((const_G - (energy(s) + C)) - g_true(x)[0]))
-    print(f"тождество QUBO <-> правило, 20000 случайных x (aux = AND-значения): max |diff| = {worst:.9f}")
+    print(f"QUBO <-> rule identity, 20000 random x (aux = AND values): max |diff| = {worst:.9f}")

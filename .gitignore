@@ -2,3 +2,14 @@ qbsolve
 *.o
 __pycache__/
 *.log
+
+# examples/rag-context-packing: digest_from_session.py renders these from a LIVE goose session,
+# so they carry that machine's conversation text and are never committed. Regenerate with
+#   python3 examples/rag-context-packing/digest_from_session.py --session <id>
+digest.md
+digest_*.json
+digest_*.md
+qb_in_digest*.json
+solver_digest*.json
+# the source script itself is not an artefact
+!digest_from_session.py

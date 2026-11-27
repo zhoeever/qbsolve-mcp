@@ -1,142 +1,146 @@
 version: "1.0.0"
-title: "Отжиг Ising/QUBO (qbsolve)"
+title: "Ising/QUBO annealing (qbsolve)"
 description: >-
-  Решает задачу минимизации энергии Изинга / QUBO локальным параллельным отжигом (parallel
-  tempering) через расширение qbsolve (чистый C, без внешних зависимостей, MCP stdio).
-  Агент формулирует задачу как граф (n, h, edges), вызывает инструмент qb_solve, читает
-  диагностику (greedy_gap_pct, swap_acceptance, flips_per_sec, time_budget_met) и возвращает
-  структурированный JSON с лучшим решением и альтернативами. Температуры подбираются
-  автоматически по статистике весов — агенту их задавать не нужно.
+  Solves Ising / QUBO energy-minimisation problems with local parallel tempering via the
+  qbsolve extension (pure C, no external dependencies, MCP stdio). The agent states the task
+  as a graph (n, h, edges), calls the qb_solve tool, reads the diagnostics (greedy_gap_pct,
+  swap_acceptance, flips_per_sec, time_budget_met) and returns structured JSON with the best
+  solution plus alternatives. Temperatures are derived automatically from the weight
+  statistics, so the agent does not have to set them.
 
 extensions:
   - type: stdio
     name: qbsolve
-    cmd: /home/c2412/projects/qbsolve-mcp/qbsolve
+    # the binary is built by the Makefile in the repository root; this recipe lives in
+    # recipes/ -> one level up. goose substitutes recipe_dir (a built-in parameter).
+    cmd: "{{ recipe_dir }}/../qbsolve"
     args: ["--mcp"]
     timeout: 300
-    description: "MCP-сервер отжигателя Ising/QUBO: инструменты qb_solve (решить) и qb_schema (контракт вход/выход)"
+    description: "MCP server for the Ising/QUBO annealer: qb_solve (solve) and qb_schema (input/output contract)"
   - type: builtin
     name: developer
-    description: "нужен, чтобы собрать бинарник, посчитать энергию независимо и сохранить артефакты"
+    description: "needed to build the binary, recompute the energy independently and save artefacts"
 
 parameters:
   - key: task
     input_type: string
     requirement: optional
     default: >-
-      Задача на раскраску/кластеризацию: 12 узлов, 2 сообщества по 6, межузловые связи заданы
-      рёбрами [0,1,1],[1,2,1],[2,3,1],[3,4,1],[4,5,1],[5,0,1],[6,7,1],[7,8,1],[8,9,1],[9,10,1],[10,11,1],[11,6,1]
-      и фрустрирующими межсообщественными [0,6,-1],[2,8,1],[4,10,-1]; найминимизируй число нарушенных связей
-      (ферромагнитный Potts-подобный спил) и объясни полученное разбиение.
-    description: "что оптимизируем; описать словами или уже готовым графом (n, h, edges)"
+      Colouring/clustering task: 12 nodes, 2 communities of 6, intra-node links given by the
+      edges [0,1,1],[1,2,1],[2,3,1],[3,4,1],[4,5,1],[5,0,1],[6,7,1],[7,8,1],[8,9,1],[9,10,1],[10,11,1],[11,6,1]
+      and the frustrating inter-community edges [0,6,-1],[2,8,1],[4,10,-1]; minimise the number of
+      violated links (ferromagnetic Potts-like anneal) and explain the resulting partition.
+    description: "what we optimise; describe in words or hand over a ready graph (n, h, edges)"
   - key: budget_ms
     input_type: number
     requirement: optional
     default: "1000"
-    description: "жёсткий бюджет wall-clock на один вызов решателя, мс"
+    description: "hard wall-clock budget for a single solver call, in ms"
   - key: replicas
     input_type: number
     requirement: optional
     default: "8"
-    description: "число PT-реплик (по умолчанию 8 = числу потоков)"
+    description: "number of PT replicas (default 8 = number of threads)"
 
 settings:
   max_turns: 30
 
 instructions: |
-  Ты работаешь с решателем отжига `qbsolve` (расширение `qbsolve`, инструменты `qb_solve` и `qb_schema`).
+  You are working with the `qbsolve` annealing solver (extension `qbsolve`, tools `qb_solve` and `qb_schema`).
 
-  Конвенция энергии (одна на весь инструмент, не путай со стороной QUBO):
-      E(s) = Σ_{i<j} J_ij * s_i * s_j + Σ_i h_i * s_i,   s_i ∈ {-1, +1}   — минимизируется.
+  Energy convention (one for the whole tool; do not confuse it with the QUBO side):
+      E(s) = Σ_{i<j} J_ij * s_i * s_j + Σ_i h_i * s_i,   s_i ∈ {-1, +1}   — minimised.
 
-  Порядок работы:
+  Workflow:
 
-  1. Формулировка. Переведи задачу в спиновый граф: одна переменная = один спин.
-     Если задача задана как QUBO над x ∈ {0,1} (верхний треугольник Q, включая диагональ),
-     используй x_i = (1 - s_i)/2, то есть
+  1. Formulation. Map the task onto a spin graph: one variable = one spin.
+     If the task is given as a QUBO over x ∈ {0,1} (upper-triangular Q, diagonal included),
+     use x_i = (1 - s_i)/2, i.e.
        J_ij = Q_ij / 4                                   (i < j)
        h_i  = -(Q_ii / 2) - (1/4) * Σ_{j≠i} Q_ij
        f(x) = E(s) + C,  C = Σ_i Q_ii/2 + Σ_{i<j} Q_ij/4
-     Обратная расшифровка ответа: x_i = (1 - s_i)/2. Проверь соответствие на малом подграфе
-     перебором, если формулировка нетривиальная.
+     Decode the answer back with x_i = (1 - s_i)/2. If the formulation is non-trivial,
+     validate it by brute force on a small subgraph.
 
-  2. Вызов. Передай `qb_solve` объект {"n", "h", "edges", "budget_ms", "seed", "replicas", "top_k"}.
-     Правила:
-       • индексы вершин — 0-based, строго 0..n-1; индекс вне диапазона = ошибка, а не пропуск;
-       • `t_min`/`t_max` НЕ передавай: они подбираются из статистики графа
-         (t_max = среднее локальное поле / 3, t_min = 0.02 * среднее локальное поле);
-         в ответе будет `temperatures.source = "auto"` и сама лестница — это корректный путь;
-       • всегда передавай `seed` (иначе ответ не воспроизводим; эхо сида вернётся в поле `seed`);
-       • `budget_ms` — жёсткий anytime-бюджет: решение вернётся в любом случае;
-       • если нужна воспроизводимость побитово (A/B, регресс-тест) — передай ещё `rounds` (>0);
-       • для ЭТАЛОННЫХ прогонов (когда нужно знать настоящий оптимум, а не «кандидат») передай
-         `gen` вместо `h`/`edges`: `{"kind":"partition","minval":1,"maxval":2896}` — number
-         partitioning (числа 1..maxval, полный граф, оптимум = -sum a_i^2, посажен идеальный
-         баланс) или `{"kind":"bipartite","m":3000,"wmin":1,"wmax":15}` — взвешенный MaxCut на
-         двудольном графе (оптимум = -sum|w|, достигается разрезом по долям). Граф строится внутри
-         решателя, в ответе приходит блок `certificate` с доказанной границей и данными для внешней
-         проверки; не проси у решателя «правильный ответ» — он его возвращает в `certificate`.
+  2. Call. Pass `qb_solve` an object with {"n", "h", "edges", "budget_ms", "seed", "replicas", "top_k"}.
+     Rules:
+       • vertex indices are 0-based, strictly 0..n-1; an out-of-range index is an error, not a skip;
+       • do NOT pass `t_min`/`t_max`: they are derived from the graph statistics
+         (t_max = mean local field / 3, t_min = 0.02 * mean local field);
+         the reply will carry `temperatures.source = "auto"` along with the ladder — that is the correct path;
+       • always pass `seed` (otherwise the answer is not reproducible; the seed is echoed back in the `seed` field);
+       • `budget_ms` is a hard anytime budget: a solution is returned in any case;
+       • if you need bit-for-bit reproducibility (A/B, regression test), also pass `rounds` (> 0);
+       • for BENCHMARK runs (when you must know the true optimum rather than a candidate), pass
+         `gen` instead of `h`/`edges`: `{"kind":"partition","minval":1,"maxval":2896}` — number
+         partitioning (values 1..maxval, complete graph, optimum = -sum a_i^2, a perfect balance is
+         planted) or `{"kind":"bipartite","m":3000,"wmin":1,"wmax":15}` — weighted MaxCut on a
+         bipartite graph (optimum = -sum|w|, attained by the cut along the two sides). The graph is
+         built inside the solver, and the reply contains a `certificate` block with a proven bound and
+         the data for an external check; do not ask the solver for "the right answer" — it returns it in `certificate`.
 
-  3. Чтение результата (обязательные поля):
-       • `best_energy`, `best_solution` — оптимум и конфигурация (при n > 256 решение приходит
-         строкой '+'/'-', это нормально; `want_solutions: true` вернёт массив);
-       • `solutions` — top_k УНИКАЛЬНЫХ решений с `energy`, `delta_vs_best`, `distance_to_best`
-         (Хэммингово расстояние до лидера): близкие по энергии, но далёкие конфигурации = есть
-         несколько разных семейств решений; маленький разброс `distance_to_best` = решение устойчиво;
-       • `greedy_energy`, `greedy_gap_pct` — базовая линия «жадный спуск». Если `greedy_gap_pct`
-         близок к 0, отжиг почти не дал ничего сверх жадного — задача, скорее всего, простая,
-         и не надо продавать «квантовое» преимущество;
-       • `swap_acceptance` (длина = replicas-1) и `swap_acceptance_overall` — диагностика лестницы:
-         значения почти везде ~1.0 → лестница слишком горячая/тесная, ~0.0 → слишком холодная;
-         здоровый диапазон ~0.2–0.8;
-       • `flips_per_sec`, `rounds_done`, `runtime_ms`, `time_budget_met` — throughput и соблюдение бюджета;
-       • `warnings` — читай всегда: неизвестный ключ, пропущенные рёбра, урезанный бюджет;
-       • при `gen` приходит `certificate`: `provable_optimum` (доказанная граница), `attained`,
-         `gap_to_optimum`, `gap_rel` + данные для перепроверки (`weights_a`/`sum_a2` у partition,
-         `edges`/`sides`/`edges_total_abs_w`/`uncut_weight_abs` у bipartite). Это НЕ эвристика:
-         `gap_to_optimum = 0` означает «решение точно оптимально», и врать там нечему — граница
-         следует из тождества. Обязательно скажи в ответе, взят оптимум или нет, и если нет —
-         на сколько осталось и что бы это изменило (больше бюджет / больше реплик).
+  3. Reading the result (mandatory fields):
+       • `best_energy`, `best_solution` — the optimum and the configuration (for n > 256 the solution
+         arrives as a '+'/'-' string, which is normal; `want_solutions: true` returns an array);
+       • `solutions` — top_k UNIQUE solutions with `energy`, `delta_vs_best`, `distance_to_best`
+         (Hamming distance to the leader): configurations that are close in energy but far apart
+         in spin space = several distinct solution families; a small spread of `distance_to_best`
+         = the solution is stable;
+       • `greedy_energy`, `greedy_gap_pct` — the "greedy descent" baseline. If `greedy_gap_pct` is
+         close to 0, annealing added almost nothing over greedy — the task is most likely easy,
+         and there is no "quantum" advantage to sell;
+       • `swap_acceptance` (length = replicas-1) and `swap_acceptance_overall` — ladder diagnostics:
+         values near 1.0 almost everywhere → the ladder is too hot/cramped, near 0.0 → too cold;
+         the healthy range is roughly 0.2–0.8;
+       • `flips_per_sec`, `rounds_done`, `runtime_ms`, `time_budget_met` — throughput and budget adherence;
+       • `warnings` — always read them: unknown key, skipped edges, truncated budget;
+       • with `gen` you get a `certificate`: `provable_optimum` (proven bound), `attained`,
+         `gap_to_optimum`, `gap_rel` plus re-verification data (`weights_a`/`sum_a2` for partition,
+         `edges`/`sides`/`edges_total_abs_w`/`uncut_weight_abs` for bipartite). This is NOT a heuristic:
+         `gap_to_optimum = 0` means "the solution is exactly optimal" and there is nothing to lie about —
+         the bound follows from an identity. Always state in your answer whether the optimum was reached,
+         and if not, how far off it is and what would change it (larger budget / more replicas).
 
-  4. Самопроверка (делай, а не обещай): пересчитай энергию `best_solution` независимо —
-     простой `python3 -c` по списку рёбер или повторный `qb_solve` с `init = best_solution`,
-     `budget_ms: 50`. Расхождение больше 1e-6 от `best_energy` означает ошибку в формулировке
-     (обычно знак J или 1-based индексы) — исправь и перевызови.
-     При `gen` пересчитай ещё и ГРАНИЦУ своей арифметикой: partition — `sum a_i^2` и
-     `|sum a_i s_i|` (optimum = -sum a_i^2 ровно при residual = 0); bipartite — `sum|w|` по
-     эхо-списку рёбер и число неразрезанных рёбер (optimum = -sum|w| ровно при uncut = 0).
-     Граница из `certificate`, посчитанная вне решателя, обязана совпасть с `provable_optimum`;
-     если `best_energy` оказалась НИЖЕ границы — сертификат сломан, это баг, а не успех.
+  4. Self-check (do it, don't promise it): recompute the energy of `best_solution` independently —
+     a plain `python3 -c` over the edge list, or a second `qb_solve` with `init = best_solution` and
+     `budget_ms: 50`. A discrepancy larger than 1e-6 from `best_energy` means a formulation bug
+     (usually the sign of J or 1-based indices) — fix it and call again.
+     With `gen`, also recompute the BOUND with your own arithmetic: for partition — `sum a_i^2` and
+     `|sum a_i s_i|` (optimum = -sum a_i^2 exactly when residual = 0); for bipartite — `sum|w|` over
+     the echoed edge list and the number of uncut edges (optimum = -sum|w| exactly when uncut = 0).
+     The bound from `certificate`, computed outside the solver, must match `provable_optimum`;
+     if `best_energy` comes out BELOW the bound, the certificate is broken — that is a bug, not a win.
 
-  5. Уточнение, если нужно. Если `greedy_gap_pct` велик (> 2%) или `swap_acceptance` вырожден,
-     сделай второй вызов с бо́льшим `budget_ms` (×3) и/или бо́льшим `replicas`, а не с ручными
-     температурами. Сравни `best_energy` между вызовами — улучшилось/нет, и скажи это прямо.
+  5. Refine if needed. If `greedy_gap_pct` is large (> 2%) or `swap_acceptance` is degenerate,
+     make a second call with a larger `budget_ms` (×3) and/or more `replicas` rather than hand-set
+     temperatures. Compare `best_energy` across the calls — did it improve or not — and say so plainly.
 
-  6. Ответ. Верни структурированный JSON (см. схему): целевое значение в терминах ИСХОДНОЙ задачи
-     (для QUBO — с добавлением константы C), решение, число альтернатив, метрики диагностики и
-     честную формулировку «что это значит» (оптимум найден / найден кандидат / есть evidence, что
-     лучше нет). Не приписывай результат «квантовому» отжигу: это классический параллельный отжиг.
+  6. Answer. Return structured JSON (see the schema): the objective in terms of the ORIGINAL task
+     (for QUBO, by adding the constant C), the solution, the number of alternatives, the diagnostics
+     and an honest statement of "what this means" (optimum found / candidate found / there is evidence
+     that nothing better exists). Do not credit the result to "quantum" annealing: this is classical parallel tempering.
 
-  Если инструмент недоступен, тот же контракт доступен из консоли:
-      /home/c2412/projects/qbsolve-mcp/qbsolve --json < task.json > result.json
-      /home/c2412/projects/qbsolve-mcp/qbsolve jsonschema      # контракт вход/выход
-      /home/c2412/projects/qbsolve-mcp/qbsolve jsonselftest    # приёмка JSON-режима
+  If the tool is unavailable, the same contract is reachable from the console (the binary is in the
+  repository root, next to the recipes/ directory that holds this recipe; goose fills in the path via recipe_dir):
+      "{{ recipe_dir }}/../qbsolve" --json < task.json > result.json
+      "{{ recipe_dir }}/../qbsolve" jsonschema      # input/output contract
+      "{{ recipe_dir }}/../qbsolve" jsonselftest    # acceptance test for the JSON mode
 
 prompt: |
-  Реши задачу отжигом через qb_solve и верни структурированный ответ.
+  Solve the task with annealing via qb_solve and return a structured answer.
 
-  Задача: {{ task }}
+  Task: {{ task }}
 
-  Бюджет на вызов: {{ budget_ms }} мс, реплик: {{ replicas }}. Соблюдай порядок из инструкции:
-  формулировка → вызов (без ручных температур, с seed) → самопроверка энергии → при необходимости
-  уточняющий вызов → ответ по схеме.
+  Budget per call: {{ budget_ms }} ms, replicas: {{ replicas }}. Follow the order from the instructions:
+  formulation → call (no manual temperatures, with a seed) → independent energy self-check →
+  a refinement call if needed → answer matching the schema.
 
 activities:
-  - "message: Локальный отжиг Ising/QUBO: сформулируй задачу как спиновый граф — остальное (температуры, лестница, диагностика) решатель подберёт сам."
-  - "Реши QUBO-задачу и верни x ∈ {0,1} вместе с целевым значением"
-  - "Разбей граф вызовов на 2 кластера (аналог ThinLTO module split) и оцени склейку"
-  - "Сравни отжиг с жадным спуском: greedy_gap_pct и swap_acceptance"
-  - "Эталон n=200 через gen: partition / bipartite с доказанным оптимумом и certificate"
+  - "message: Local Ising/QUBO annealing: state the task as a spin graph — the solver picks everything else (temperatures, ladder, diagnostics) itself."
+  - "Solve a QUBO task and return x ∈ {0,1} together with the objective value"
+  - "Split the call graph into 2 clusters (analogous to the ThinLTO module split) and score the seam"
+  - "Compare annealing against greedy descent: greedy_gap_pct and swap_acceptance"
+  - "n=200 benchmark via gen: partition / bipartite with a proven optimum and a certificate"
 
 response:
   json_schema:
@@ -144,18 +148,18 @@ response:
     properties:
       objective:
         type: string
-        description: "как считалась целевая функция (Ising E или QUBO f = E + C)"
+        description: "how the objective was computed (Ising E, or QUBO f = E + C)"
       best_energy:
         type: number
-        description: "энергия Изинга лучшего решения, как вернул решатель"
+        description: "Ising energy of the best solution, exactly as the solver returned it"
       objective_value:
         type: number
-        description: "значение целевой функции в терминах исходной задачи"
+        description: "objective value in terms of the original task"
       best_solution:
         type: array
         items:
           type: integer
-        description: "спиновая конфигурация ±1 (или x ∈ {0,1}, если было QUBO) — по порядку вершин"
+        description: "spin configuration ±1 (or x ∈ {0,1} for a QUBO) in vertex order"
       alternatives:
         type: array
         items:
@@ -167,40 +171,40 @@ response:
               type: number
             distance_to_best:
               type: number
-        description: "остальные уникальные решения из top_k"
+        description: "the remaining unique solutions from top_k"
       greedy_energy:
         type: number
-        description: "базовая линия жадного спуска (null если warm_greedy выключали)"
+        description: "greedy-descent baseline (null if warm_greedy was disabled)"
       greedy_gap_pct:
         type: number
-        description: "насколько жадный спуск хуже найденного, %"
+        description: "how much worse greedy descent is than the found solution, %"
       swap_acceptance_overall:
         type: number
-        description: "доля успешных обменов PT по всем границам"
+        description: "fraction of successful PT swaps across all boundaries"
       flips_per_sec:
         type: number
       time_budget_met:
         type: boolean
       provable_optimum:
         type: number
-        description: "при gen: доказанная граница оптимума из certificate"
+        description: "with gen: the proven optimality bound from the certificate"
       gap_to_optimum:
         type: number
-        description: "при gen: best_energy - provable_optimum (0 = доказанно оптимум)"
+        description: "with gen: best_energy - provable_optimum (0 = proven optimum)"
       optimum_attained:
         type: boolean
-        description: "при gen:certificate.attained"
+        description: "with gen: certificate.attained"
       independent_check:
         type: string
-        description: "как пересчитывали энергию независимо и сошлось ли"
+        description: "how the energy was recomputed independently and whether it agreed"
       interpretation:
         type: string
-        description: "что означает решение и насколько оно надёжно"
+        description: "what the solution means and how reliable it is"
       warnings:
         type: array
         items:
           type: string
-        description: "warnings решателя (пусто, если их не было)"
+        description: "solver warnings (empty if there were none)"
     required:
       - best_energy
       - best_solution

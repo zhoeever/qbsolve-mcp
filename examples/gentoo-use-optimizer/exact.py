@@ -1,8 +1,8 @@
-"""Stage 5: ТОЧНОЕ решение модели перебором по связным компонентам графа факторов.
+"""Stage 5: EXACT solution of the model by enumeration over the connected components of the factor graph.
 
-Модель распадается на независимые подзадачи: флаг участвует только в тех кандидатах,
-где он указан держателем/forbid. Для каждой компоненты из k флагов полный перебор 2^k.
-Это доказательство оптимальности (в пределах модели), а не эвристика.
+The model splits into independent subproblems: a flag takes part only in those candidates
+where it is listed as a holder/forbid. For every component of k flags we run a full 2^k search.
+This is a proof of optimality (within the model), not a heuristic.
 """
 import json, itertools, collections, sys
 
@@ -39,7 +39,7 @@ detail = []
 for root, flags in comps.items():
     cs = holders.get(root, [])
     local = [a for a in cs if set(cand[a]["holders"]) | set(cand[a]["forbid"]) <= set(flags)]
-    assert len(local) == len(cs), "фактор вышел за компоненту"
+    assert len(local) == len(cs), "a factor escaped its component"
     if not local:
         continue
     best = (0, ())
@@ -58,11 +58,11 @@ for root, flags in comps.items():
 freed = [a for a, c in cand.items()
          if all(choices.get(v, True) is False for v in c["holders"])
          and all(choices.get(v, True) is True for v in c["forbid"])]
-print(f"компонент с факторами: {len(detail)} | всего флагов в них: {sum(d[2] for d in detail)}")
+print(f"components with factors: {len(detail)} | total flags in them: {sum(d[2] for d in detail)}")
 for off, g, k in sorted(detail, key=lambda d: -d[1]):
-    print(f"  k={k:2d} -> выключить {off}: +{g} KiB-экв ({g*units/2**20:+.2f} MiB)")
-print(f"\nТОЧНЫЙ максимум модели (перебором) G = {best_total} KiB-экв = {best_total*units/2**20:.2f} MiB-экв net")
-print(f"  флаги ввыкл: {sorted(choices)}")
-print(f"  освобождено: {len(freed)} пакетов = {sum(cand[a]['bytes'] for a in freed)/2**20:.2f} MiB")
+    print(f"  k={k:2d} -> switch off {off}: +{g} KiB-equiv ({g*units/2**20:+.2f} MiB)")
+print(f"\nEXACT model maximum (by enumeration) G = {best_total} KiB-equiv = {best_total*units/2**20:.2f} MiB-equiv net")
+print(f"  flags to disable: {sorted(choices)}")
+print(f"  freed: {len(freed)} packages = {sum(cand[a]['bytes'] for a in freed)/2**20:.2f} MiB")
 json.dump(dict(G=best_total, flags=sorted(choices), freed=[[a, cand[a]["bytes"]] for a in freed]),
           open(f"/tmp/qbuse/exact_{tag}.json", "w"), indent=1)

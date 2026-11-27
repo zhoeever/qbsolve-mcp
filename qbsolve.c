@@ -1,17 +1,17 @@
-// qbsolve — отжигатель Ising/QUBO для ИИ-агента. Без внешних зависимостей, OpenMP.
+// qbsolve — an Ising/QUBO annealer for an AI agent. No external dependencies, OpenMP.
 //
-//   qbsolve --json  < task.json  > result.json     << ГЛАВНЫЙ РЕЖИМ ДЛЯ АГЕНТА (JSON stdin->stdout)
-//   qbsolve --mcp                   — MCP stdio-сервер (расширение Goose, те же инструменты)
-//   qbsolve jsonschema              — схема вход/выход в JSON (самообнаружение параметров)
-//   qbsolve selftest                — проверка deltaE против energy()
-//   qbsolve jsonselftest            — приёмка JSON-режима: парсер + end-to-end + инварианты
-//   qbsolve bench [sec]             — точность против перебора + throughput
-//   qbsolve tune [ninst] [ms]       — калибровка авто-температур против точного эталона
-//   qbsolve part [sec] [cross]      — корреляционная кластеризация (аналог ThinLTO split)
+//   qbsolve --json  < task.json  > result.json     << MAIN MODE FOR THE AGENT (JSON stdin->stdout)
+//   qbsolve --mcp                   — MCP stdio server (Goose extension, same tools)
+//   qbsolve jsonschema              — input/output schema in JSON (self-describing parameters)
+//   qbsolve selftest                — check deltaE against energy()
+//   qbsolve jsonselftest            — acceptance of JSON mode: parser + end-to-end + invariants
+//   qbsolve bench [sec]             — accuracy vs brute force + throughput
+//   qbsolve tune [ninst] [ms]       — calibrate auto-temperatures against the exact reference
+//   qbsolve part [sec] [cross]      — correlation clustering (analogue of the ThinLTO split)
 //   qbsolve solve [sec] [R] < task.txt
 //
-// Конвенция энергии (везде одинаковая):
-//   E(s) = Σ_{i<j} J_ij * s_i * s_j + Σ_i h_i * s_i ,   s_i ∈ {-1,+1}  — минимизируется
+// Energy convention (the same everywhere):
+//   E(s) = Σ_{i<j} J_ij * s_i * s_j + Σ_i h_i * s_i ,   s_i ∈ {-1,+1}  — minimized
 #include <errno.h>
 #include <math.h>
 #include <omp.h>
@@ -50,7 +50,7 @@ static inline unsigned long long xr(void) {
   return rs;
 }
 static inline double ur(void) { return (double)(xr() >> 11) * (1.0 / 9007199254740992.0); }
-// splitmix64: одно и то же (seed,раунд,реплика) => один и тот же поток случайностей (детерминизм)
+// splitmix64: the same (seed,round,replica) => the same random stream (determinism)
 static inline unsigned long long sm64(unsigned long long z) {
   z += 0x9E3779B97F4A7C15ULL;
   z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
@@ -128,7 +128,7 @@ static void free_graph(Graph *g) {
   free(g);
 }
 
-static double greedy(const Graph *g, signed char *s) { // с нуля: поле -> локальный минимум
+static double greedy(const Graph *g, signed char *s) { // from scratch: field -> local minimum
   for (int i = 0; i < g->n; i++)
     s[i] = (g->h[i] >= 0) ? -1 : 1;
   int moved = 1, pass = 0;
@@ -144,7 +144,7 @@ static double greedy(const Graph *g, signed char *s) { // с нуля: поле 
   }
   return energy(g, s);
 }
-static double greedy_polish(const Graph *g, signed char *s) { // спуск из заданной конфигурации
+static double greedy_polish(const Graph *g, signed char *s) { // descent from a given configuration
   int moved = 1, pass = 0;
   while (moved && pass++ < 400) {
     moved = 0;
@@ -192,8 +192,8 @@ static double sa_chain(const Graph *g, signed char *sbest, double secs, long lon
   *tries = tr;
   return best;
 }
-// legacy PT (режимы bench/solve). Замечание: здесь менялись и T, и конфигурация, поэтому
-// обмен не менял набор пар (s,T) — фактически независимые SA-цепочки. В --json это исправлено.
+// legacy PT (bench/solve modes). Note: here both T and the configuration changed, so the
+// swap never changed the set of (s,T) pairs — effectively independent SA chains. Fixed in --json.
 static double pt(const Graph *g, int R, double secs, signed char *sbest, long long *tries) {
   int n = g->n;
   signed char *S = malloc((size_t)R * n);
@@ -262,7 +262,7 @@ static double pt(const Graph *g, int R, double secs, signed char *sbest, long lo
   free(E);
   free(T);
   free(best);
-  fprintf(stderr, "   PT: обмена принято %d/%d (%.0f%%)\n", exch, att,
+  fprintf(stderr, "   PT: swaps accepted %d/%d (%.0f%%)\n", exch, att,
           att ? 100.0 * exch / att : 0);
   return bestd;
 }
@@ -398,7 +398,7 @@ static int agree(const signed char *s, const int *truth, int n) {
 }
 
 /* ======================================================================================
-   JSON: парсер и генератор на чистом C. Никаких jansson/cJSON — бинарник автономный.
+   JSON: parser and generator in pure C. No jansson/cJSON — the binary is self-contained.
    ====================================================================================== */
 enum { J_NULL = 0, J_BOOL, J_NUM, J_STR, J_ARR, J_OBJ };
 typedef struct JVal {
@@ -510,14 +510,14 @@ static JVal *pstr(JP *j) { // *p == '"'
     }
     if (c < 0x20) {
       free(buf);
-      jerr(j, "неэкранированный управляющий символ в строке");
+      jerr(j, "unescaped control character in string");
       return NULL;
     }
     if (c == '\\') {
       j->p++;
       if (j->p >= j->end) {
         free(buf);
-        jerr(j, "обрыв escape-последовательности");
+        jerr(j, "truncated escape sequence");
         return NULL;
       }
       char e = *j->p++, one = 0;
@@ -553,13 +553,13 @@ static JVal *pstr(JP *j) { // *p == '"'
         for (int k = 0; k < 4; k++) {
           if (j->p >= j->end) {
             free(buf);
-            jerr(j, "короткая последовательность \\u");
+            jerr(j, "short \\u sequence");
             return NULL;
           }
           int hv = hexv((unsigned char)*j->p++);
           if (hv < 0) {
             free(buf);
-            jerr(j, "плохая hex-цифра в \\u");
+            jerr(j, "bad hex digit in \\u");
             return NULL;
           }
           cp = cp * 16 + (unsigned)hv;
@@ -571,13 +571,13 @@ static JVal *pstr(JP *j) { // *p == '"'
             for (int k = 0; k < 4; k++) {
               if (j->p >= j->end) {
                 free(buf);
-                jerr(j, "обрыв \\u low surrogate");
+                jerr(j, "truncated \\u low surrogate");
                 return NULL;
               }
               int hv = hexv((unsigned char)*j->p++);
               if (hv < 0) {
                 free(buf);
-                jerr(j, "плохая hex в суррогате");
+                jerr(j, "bad hex in surrogate");
                 return NULL;
               }
               lo = lo * 16 + (unsigned)hv;
@@ -593,7 +593,7 @@ static JVal *pstr(JP *j) { // *p == '"'
         break;
       default:
         free(buf);
-        jerr(j, "неизвестный escape-символ");
+        jerr(j, "unknown escape character");
         return NULL;
       }
       if (n + 5 > cap) {
@@ -616,7 +616,7 @@ static JVal *pstr(JP *j) { // *p == '"'
     j->p++;
   }
   free(buf);
-  jerr(j, "незакрытая строка");
+  jerr(j, "unterminated string");
   return NULL;
 }
 static JVal *pnum(JP *j) {
@@ -635,11 +635,11 @@ static JVal *pnum(JP *j) {
     nd++;
   }
   if (nd == 0) {
-    jerr(j, "число без целой части");
+    jerr(j, "number without an integer part");
     return NULL;
   }
   if (nd > 1 && *dint == '0') {
-    jerr(j, "ведущий ноль в числе");
+    jerr(j, "leading zero in number");
     return NULL;
   }
   if (j->p < j->end && *j->p == '.') {
@@ -653,7 +653,7 @@ static JVal *pnum(JP *j) {
       nf++;
     }
     if (nf == 0) {
-      jerr(j, "дробь без цифр");
+      jerr(j, "fraction without digits");
       return NULL;
     }
   }
@@ -672,7 +672,7 @@ static JVal *pnum(JP *j) {
       ne++;
     }
     if (ne == 0) {
-      jerr(j, "порядок без цифр");
+      jerr(j, "exponent without digits");
       return NULL;
     }
   }
@@ -680,7 +680,7 @@ static JVal *pnum(JP *j) {
   char *ep = NULL;
   double d = strtod(tmp, &ep);
   if (!ep || *ep != '\0' || !isfinite(d)) {
-    jerr(j, "некорректное число");
+    jerr(j, "malformed number");
     return NULL;
   }
   JVal *v = jnew(J_NUM);
@@ -690,12 +690,12 @@ static JVal *pnum(JP *j) {
 static JVal *pvalue(JP *j) {
   jws(j);
   if (j->p >= j->end) {
-    jerr(j, "неожиданный конец ввода");
+    jerr(j, "unexpected end of input");
     return NULL;
   }
   if (++j->depth > JSON_DEPTH) {
     j->depth--;
-    jerr(j, "слишком глубокая вложенность");
+    jerr(j, "nesting too deep");
     return NULL;
   }
   char c = *j->p;
@@ -712,11 +712,11 @@ static JVal *pvalue(JP *j) {
     for (;;) {
       jws(j);
       if (j->p >= j->end) {
-        jerr(j, "обрыв объекта");
+        jerr(j, "unterminated object");
         goto bad;
       }
       if (*j->p != '"') {
-        jerr(j, "ключ объекта должен быть строкой");
+        jerr(j, "object key must be a string");
         goto bad;
       }
       JVal *k = pstr(j);
@@ -725,7 +725,7 @@ static JVal *pvalue(JP *j) {
       jws(j);
       if (j->p >= j->end || *j->p != ':') {
         jfree(k);
-        jerr(j, "':' ожидалось после ключа");
+        jerr(j, "':' expected after the key");
         goto bad;
       }
       j->p++;
@@ -738,7 +738,7 @@ static JVal *pvalue(JP *j) {
       jfree(k);
       jws(j);
       if (j->p >= j->end) {
-        jerr(j, "обрыв объекта");
+        jerr(j, "unterminated object");
         goto bad;
       }
       if (*j->p == ',') {
@@ -749,7 +749,7 @@ static JVal *pvalue(JP *j) {
         j->p++;
         break;
       }
-      jerr(j, "',' или '}' ожидалось в объекте");
+      jerr(j, "',' or '}' expected in object");
       goto bad;
     }
     j->depth--;
@@ -770,7 +770,7 @@ static JVal *pvalue(JP *j) {
       jpush(r, v, NULL, 0);
       jws(j);
       if (j->p >= j->end) {
-        jerr(j, "обрыв массива");
+        jerr(j, "unterminated array");
         goto bad;
       }
       if (*j->p == ',') {
@@ -781,7 +781,7 @@ static JVal *pvalue(JP *j) {
         j->p++;
         break;
       }
-      jerr(j, "',' или ']' ожидалось в массиве");
+      jerr(j, "',' or ']' expected in array");
       goto bad;
     }
     j->depth--;
@@ -801,7 +801,7 @@ static JVal *pvalue(JP *j) {
       j->depth--;
       return r;
     }
-    jerr(j, "плохой литерал (ожидается true/false/null)");
+    jerr(j, "bad literal (expected true/false/null)");
     j->depth--;
     return NULL;
   } else if (c == '-' || (c >= '0' && c <= '9')) {
@@ -809,7 +809,7 @@ static JVal *pvalue(JP *j) {
     j->depth--;
     return r;
   }
-  jerr(j, "неизвестный токен значения");
+  jerr(j, "unknown value token");
   j->depth--;
   return NULL;
 bad:
@@ -818,6 +818,11 @@ bad:
     jfree(r);
   return NULL;
 }
+// `JP j` is a local struct in jparse's frame: a pointer to j.err handed outwards
+// dangles immediately after the return (reading it = UB; in practice garbage instead of text).
+// The error text is copied into a buffer with static lifetime (thread-local so the
+// MCP loop with several threads stays race-free).
+static _Thread_local char g_jerr[192];
 static JVal *jparse(const char *buf, size_t len, size_t *errpos, const char **errmsg) {
   JP j;
   j.start = buf;
@@ -828,13 +833,19 @@ static JVal *jparse(const char *buf, size_t len, size_t *errpos, const char **er
   j.errpos = 0;
   if ((size_t)(j.end - j.p) >= 3 && (unsigned char)j.p[0] == 0xEF &&
       (unsigned char)j.p[1] == 0xBB && (unsigned char)j.p[2] == 0xBF)
-    j.p += 3; // UTF-8 BOM из редакторов
+    j.p += 3; // UTF-8 BOM from editors
   JVal *v = pvalue(&j);
   if (!v) {
     if (errpos)
       *errpos = j.errpos;
-    if (errmsg)
-      *errmsg = j.err[0] ? j.err : "ошибка разбора";
+    if (errmsg) {
+      if (j.err[0]) {
+        snprintf(g_jerr, sizeof g_jerr, "%s", j.err);
+        *errmsg = g_jerr;
+      } else {
+        *errmsg = "parse error";
+      }
+    }
     return NULL;
   }
   jws(&j);
@@ -843,7 +854,7 @@ static JVal *jparse(const char *buf, size_t len, size_t *errpos, const char **er
     if (errpos)
       *errpos = (size_t)(j.p - j.start);
     if (errmsg)
-      *errmsg = "данные после конца JSON-значения";
+      *errmsg = "data after the end of the JSON value";
     return NULL;
   }
   if (errpos)
@@ -899,7 +910,7 @@ static void pstr_esc(FILE *f, const char *s) {
   fputc('"', f);
 }
 
-/* --------- top-k уникальных решений --------- */
+/* --------- top-k unique solutions --------- */
 typedef struct {
   int k, n, count;
   double *E;
@@ -956,7 +967,7 @@ static int topk_add(TopK *t, double e, const signed char *s) {
   return 1;
 }
 
-/* --------- статистика графа и авто-подбор температур --------- */
+/* --------- graph statistics and automatic temperature selection --------- */
 typedef struct {
   double edges, wmean, wrms, wmax, hmean, hmax, fmean, fmax, frms, fmed;
   int fsamples;
@@ -990,7 +1001,7 @@ static void graph_stats(const Graph *g, GStats *st) {
   }
   st->hmean = g->n ? sh / g->n : 0;
   st->hmax = hm;
-  // масштаб локального поля S_i = Σ_j |J_ij| + |h_i| — верхняя граница |ΔE_i|/2
+  // local-field scale S_i = Σ_j |J_ij| + |h_i| — an upper bound on |ΔE_i|/2
   int step = g->n > 2048 ? (g->n + 2047) / 2048 : 1;
   double *f = malloc(sizeof(double) * (size_t)(g->n / step + 2));
   int ns = 0;
@@ -1024,11 +1035,11 @@ static void graph_stats(const Graph *g, GStats *st) {
   }
   free(f);
 }
-// Авто-температуры: лестница нормируется на средний масштаб локального поля S, поэтому
-// не зависит от единиц задачи (Дж, мс, условные единицы — всё едино).
-//   t_max ≈ S/3   — верхняя реплика ходит почти случайно (перемешивание)
-//   t_min ≈ 0.02*S — нижней реплике хватает шума только на микро-скачки => глубокий минимум
-// Множители калиброваны режимом `tune` против точного перебора (см. вывод tune).
+// Auto temperatures: the ladder is normalised by the mean local-field scale S, so it
+// does not depend on the units of the task (J, ms, arbitrary units — all the same).
+//   t_max ≈ S/3    — the hot replica moves almost randomly (mixing)
+//   t_min ≈ 0.02*S — the cold replica gets noise only for micro-hops => a deep minimum
+// The multipliers were calibrated by the `tune` mode against exact enumeration (see tune output).
 #define AUTO_TMAX_FACTOR (1.0 / 3.0)
 #define AUTO_TMIN_FACTOR 0.02
 static void auto_temps(const GStats *st, double *ptmin, double *ptmax) {
@@ -1045,7 +1056,7 @@ static void auto_temps(const GStats *st, double *ptmin, double *ptmax) {
   *ptmax = tmax;
 }
 
-/* --------- PT: лестница закреплена, обмен только конфигурациями, топ-k, per-boundary статистика
+/* --------- PT: ladder pinned to slots, swaps exchange configurations only, top-k, per-boundary stats
  * --------- */
 typedef struct {
   long long flips, rounds, sw_att, sw_acc, adds, dups;
@@ -1189,7 +1200,7 @@ static double pt_run(PT *p, const Graph *g, double secs, signed char *sbest) {
       memcpy(sbest, p->tk->S[0], (size_t)n);
     else
       memcpy(sbest, cc, (size_t)n);
-    bestd = energy(g, sbest); // честно: энергия именно того решения, что отдаём наружу
+    bestd = energy(g, sbest); // honestly: the energy of exactly the solution we hand back
     p->out.best = bestd;
   }
   free(tmp);
@@ -1199,7 +1210,7 @@ static double pt_run(PT *p, const Graph *g, double secs, signed char *sbest) {
 }
 
 /* ======================================================================================
-   режим --json
+   --json mode
    ====================================================================================== */
 static char *slurp_stdin(size_t *len) {
   size_t cap = 1 << 16, n = 0;
@@ -1286,63 +1297,55 @@ static void json_schema(FILE *out) {
   fputs("{\n", out);
   fprintf(out, "  \"engine\": \"qbsolve %s\",\n", QB_VERSION);
   fputs("  \"usage\": \"qbsolve --json < task.json > result.json\",\n", out);
-  fputs("  \"mcp\": \"qbsolve --mcp — тот же интерфейс как MCP stdio-сервер (tools: qb_solve, "
+  fputs("  \"mcp\": \"qbsolve --mcp — the same interface as an MCP stdio server (tools: qb_solve, "
         "qb_schema)\",\n",
         out);
   fputs("  \"energy_convention\": \"E(s) = sum_{i<j} J_ij*s_i*s_j + sum_i h_i*s_i, s_i in {-1,+1}; "
-        "минимизируется\",\n",
+        "minimized\",\n",
         out);
   fputs("  \"input\": {\n", out);
-  fputs("    \"n\":        \"int, ОБЯЗАТЕЛЬНО. число спинов, индексы 0..n-1\",\n", out);
-  fputs("    \"h\":        \"array<number> длиной n или null; не передан => нули\",\n", out);
-  fputs("    \"edges\":    \"array<[u,v,w]>; u==v игнорируется (это константа); кратные рёбра "
-        "суммируются\",\n",
+  fputs("    \"n\":        \"int, REQUIRED. number of spins, indices 0..n-1\",\n", out);
+  fputs("    \"h\":        \"array<number> of length n or null; omitted => zeros\",\n", out);
+  fputs("    \"edges\":    \"array<[u,v,w]>; u==v is ignored (it is a constant); duplicate edges "
+        "are summed\",\n",
         out);
-  fputs("    \"gen\":      \"объект {kind=partition|bipartite, maxval|minval|m|wmin|wmax} — "
-        "компактный эталон с доказанным оптимумом; не сочетается с h/edges\",\n",
-        out);
-  fputs("    \"budget_ms\":\"number, по умолчанию 1000; жёсткий anytime-бюджет wall-clock\",\n",
-        out);
-  fputs("    \"seed\":     \"int, по умолчанию wall-clock (эхо в выводе); при rounds>0 результат "
-        "воспроизводим точно\",\n",
-        out);
-  fputs("    \"replicas\": \"int, по умолчанию 8; число PT-реплик (=потоков); 1 => algo=sa\",\n",
-        out);
-  fputs("    \"t_min\":    \"number > 0; не передан => автоподбор по статистике весов\",\n", out);
-  fputs("    \"t_max\":    \"number > t_min; не передан => автоподбор\",\n", out);
-  fputs("    \"top_k\":    \"int, по умолчанию 5, максимум 64; уникальных решений в выводе\",\n",
-        out);
-  fputs("    \"algo\":     \"\\\"pt\\\" (default) | \\\"sa\\\" (одна цепочка, лог-охлаждение "
+  fputs("    \"gen\":      \"object {kind=partition|bipartite, maxval|minval|m|wmin|wmax} — "
+        "a compact benchmark with a provable optimum; incompatible with h/edges\",\n", out);
+  fputs("    \"budget_ms\":\"number, default 1000; hard anytime wall-clock budget\",\n", out);
+  fputs("    \"seed\":     \"int, default wall-clock (echoed in the output); with rounds>0 the result "
+        "is exactly reproducible\",\n", out);
+  fputs("    \"replicas\": \"int, default 8; number of PT replicas (=threads); 1 => algo=sa\",\n", out);
+  fputs("    \"t_min\":    \"number > 0; omitted => auto-selected from weight statistics\",\n", out);
+  fputs("    \"t_max\":    \"number > t_min; omitted => auto-selection\",\n", out);
+  fputs("    \"top_k\":    \"int, default 5, max 64; number of unique solutions in the output\",\n", out);
+  fputs("    \"algo\":     \"\\\"pt\\\" (default) | \\\"sa\\\" (single chain, log cooling "
         "t_max->t_min)\",\n",
         out);
-  fputs("    \"rounds\":   \"int, по умолчанию 0; >0 => фиксированное число раундов вместо "
-        "wall-clock (детерминированный A/B)\",\n",
-        out);
-  fputs("    \"init\":     \"array<±1> | строка '+'/'-' длиной n: стартовая подсказка\",\n", out);
-  fputs("    \"warm_greedy\": \"bool, по умолчанию true: холодная реплика стартует из жадного "
-        "спуска (гарантия best<=greedy)\",\n",
-        out);
-  fputs("    \"want_solutions\":\"bool, по умолчанию false; true => решения всегда массивами "
-        "(иначе при n>256 строка '+/-')\",\n",
-        out);
-  fputs("    \"name\":     \"string, произвольная метка, возвращается в выводе\"\n", out);
+  fputs("    \"rounds\":   \"int, default 0; >0 => fixed number of rounds instead of "
+        "wall-clock (deterministic A/B)\",\n", out);
+  fputs("    \"init\":     \"array<±1> | string of '+'/'-' of length n: starting hint\",\n", out);
+  fputs("    \"warm_greedy\": \"bool, default true: the cold replica starts from greedy "
+        "descent (guarantees best<=greedy)\",\n", out);
+  fputs("    \"want_solutions\":\"bool, default false; true => solutions are always arrays "
+        "(otherwise a '+/-' string when n>256)\",\n", out);
+  fputs("    \"name\":     \"string, arbitrary label, returned in the output\"\n", out);
   fputs("  },\n", out);
   fputs("  \"output\": {\n", out);
-  fputs("    \"ok\":\"bool\",\"error\":\"string (только ok=false)\",\"error_offset\":\"int, "
-        "1-based байт\",\n",
+  fputs("    \"ok\":\"bool\",\"error\":\"string (only when ok=false)\",\"error_offset\":\"int, "
+        "1-based byte\",\n",
         out);
-  fputs("    \"best_energy\":\"number\",\"best_solution\":\"array<±1> или string '+/-' "
+  fputs("    \"best_energy\":\"number\",\"best_solution\":\"array<±1> or string '+/-' "
         "(n>256)\",\"solution_format\":\"array|string\",\n",
         out);
   fputs("    \"solutions\":\"array<{rank,energy,delta_vs_best,distance_to_best,solution}> — top_k "
-        "уникальных\",\n",
+        "unique\",\n",
         out);
-  fputs("    \"greedy_energy\":\"number (жадный спуск с нуля — базовая "
-        "линия)\",\"greedy_gap_pct\":\"number\",\n",
+  fputs("    \"greedy_energy\":\"number (greedy descent from scratch — basic "
+        "line)\",\"greedy_gap_pct\":\"number\",\n",
         out);
   fputs("    \"flips_per_sec\":\"number\",\"flips_total\":\"int\",\"rounds_done\":\"int\",\n", out);
   fputs(
-      "    \"swap_acceptance\":\"array<number> длиной replicas-1: acceptance границы (i,i+1)\",\n",
+      "    \"swap_acceptance\":\"array<number> of length replicas-1: acceptance of boundary (i,i+1)\",\n",
       out);
   fputs("    \"swap_attempts\":\"array<int>\",\"swap_acceptance_overall\":\"number\",\n", out);
   fputs("    \"temperatures\":\"{source:auto|input|mixed,t_min,t_max,ladder[]}\",\n", out);
@@ -1350,43 +1353,43 @@ static void json_schema(FILE *out) {
         "\"graph_stats\":\"{edges,w_mean_abs,w_rms,w_max_abs,h_mean_abs,h_max_abs,local_field_*,"
         "weight_storage}\",\n",
         out);
-  fputs("    \"certificate\":\"только при gen: "
+  fputs("    \"certificate\":\"only when gen is used: "
         "{kind,claim,provable_optimum,optimum_expr,attained,gap_to_optimum,gap_rel} + (partition: "
         "residual_delta,weights_a,sum_a,sum_a2,identity_*) / (bipartite: "
         "uncut_weight_abs,uncut_edges,cut_edges,edges_total_abs_w,identity_*,sides,edges)\",\n",
         out);
   fputs("    \"runtime_ms\":\"number\",\"time_budget_met\":\"bool\",\"deterministic\":\"bool "
         "(rounds>0 && seed "
-        "задан)\",\"warnings[]\":\"array<string>\",\"notes[]\":\"array<string>\",\"name\":\"эхо "
-        "входа\"\n",
+        "set)\",\"warnings[]\":\"array<string>\",\"notes[]\":\"array<string>\",\"name\":\"echo of "
+        "the input\"\n",
         out);
   fputs("  },\n", out);
-  fputs("  \"exit_codes\": {\"0\":\"успех\",\"1\":\"ошибка входа (на stdout JSON с "
-        "ok=false)\",\"2\":\"неверный режим\"}\n",
+  fputs("  \"exit_codes\": {\"0\":\"success\",\"1\":\"input error (JSON with "
+        "ok=false) on stdout\",\"2\":\"invalid mode\"}\n",
         out);
   fputs("}\n", out);
 }
 
 /* ======================================================================================
-   Компактные генераторы эталонных задач ("gen"): агент описывает КЛАСС задачи, а не
-   десятки тысяч рёбер. Это не чёрный ящик: в ответе идёт блок "certificate" с ДОКАЗАННОЙ
-   нижней границей оптимума и данными для внешней проверки (числа a_i / рёбра + раскраска).
+   Compact benchmark generators ("gen"): the agent describes a problem CLASS instead of
+   tens of thousands of edges. This is not a black box: the answer carries a "certificate" block
+   with a PROVEN lower bound on the optimum and data for external re-checking (numbers a_i / edges + sides).
 
      gen={"kind":"partition","maxval":1024,"minval":1}
-       Точное разбиение множества чисел. a_i подбираются так, что разбиение с нулевой
-       разностью существует (оно посажено при генерации). J_ij = 2*a_i*a_j, h_i = 0, значит
-           E(s) = (sum_i a_i s_i)^2 - sum_i a_i^2        (точное тождество)
-       => доказанная граница E >= -sum a_i^2, и она достижима. Качество видно снаружи
-       по одной величине: |sum a_i s_i| (0 = глобальный оптимум).
-       maxval <= 2896 потому, что CSR хранит веса в float32: нужно 2*a_i*a_j < 2^24,
-       иначе "точный оптимум" стал бы недостижим из-за округления.
+       Exact number partitioning. a_i are picked so that a split with zero difference
+       exists (it is planted during generation). J_ij = 2*a_i*a_j, h_i = 0, hence
+           E(s) = (sum_i a_i s_i)^2 - sum_i a_i^2        (exact identity)
+       => proven bound E >= -sum a_i^2, and it is attainable. Quality is visible from outside
+       by a single number: |sum a_i s_i| (0 = global optimum).
+       maxval <= 2896 because CSR stores weights as float32: 2*a_i*a_j < 2^24 is required,
+       otherwise the "exact optimum" would become unreachable due to rounding.
 
      gen={"kind":"bipartite","m":1000,"wmin":1,"wmax":9}
-       MaxCut на весовом двудольном графе: J_ij = -|w_ij|, рёбра только между долями.
-       Двудольность => все рёбра режутся одновременно => E >= -sum|w|, граница достижима.
-       При этом у однофлипового жадного спуска есть настоящие ловушки: на цикле чередование
-       ломается в двух местах, и локальный минимум с 2 неразрезанными рёбрами не улучшается
-       ни одним одиночным переворотом. Есть что измерять.
+       MaxCut on a weighted bipartite graph: J_ij = -|w_ij|, edges only between the sides.
+       Bipartite => all edges can be cut at once => E >= -sum|w|, and the bound is attainable.
+       At the same time single-flip greedy descent has real traps: on a cycle the alternation
+       breaks in two places, and a local minimum with 2 uncut edges is not improved by
+       any single flip. There is something to measure.
    ====================================================================================== */
 typedef struct {
   int used;
@@ -1425,15 +1428,15 @@ static int gen_int(JVal *gj, const char *k, long long def, long long lo, long lo
   if (!v || v->type == J_NULL)
     return 0;
   if (v->type != J_NUM) {
-    snprintf(err, sz, "'gen.%s' должно быть числом", k);
+    snprintf(err, sz, "'gen.%s' must be a number", k);
     return 1;
   }
   if (v->num != floor(v->num)) {
-    snprintf(err, sz, "'gen.%s' должно быть целым (получено %g)", k, v->num);
+    snprintf(err, sz, "'gen.%s' must be an integer (got %g)", k, v->num);
     return 1;
   }
   if (!(v->num >= (double)lo && v->num <= (double)hi)) {
-    snprintf(err, sz, "'gen.%s'=%g вне диапазона %lld..%lld", k, v->num, lo, hi);
+    snprintf(err, sz, "'gen.%s'=%g out of range %lld..%lld", k, v->num, lo, hi);
     return 1;
   }
   *out = (long long)v->num;
@@ -1444,16 +1447,16 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
   memset(gc, 0, sizeof *gc);
   gc->used = 1;
   if (gj->type != J_OBJ) {
-    snprintf(err, errsz, "'gen' должен быть объектом {\"kind\":\"partition\"|\"bipartite\",...}");
+    snprintf(err, errsz, "'gen' must be an object {\"kind\":\"partition\"|\"bipartite\",...}");
     return 1;
   }
   JVal *jk = jget(gj, "kind");
   if (!jk) {
-    snprintf(err, errsz, "нет 'gen.kind': \"partition\" | \"bipartite\"");
+    snprintf(err, errsz, "missing 'gen.kind': \"partition\" | \"bipartite\"");
     return 1;
   }
   if (jk->type != J_STR) {
-    snprintf(err, errsz, "'gen.kind' должно быть строкой");
+    snprintf(err, errsz, "'gen.kind' must be a string");
     return 1;
   }
   long long x;
@@ -1468,13 +1471,13 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
 
   if (!strcmp(jk->str, "partition")) {
     if (n < 3) {
-      snprintf(err, errsz, "gen.kind=partition требует n >= 3 (получено %d)", n);
+      snprintf(err, errsz, "gen.kind=partition requires n >= 3 (got %d)", n);
       return 1;
     }
     if (n > 2000) {
       snprintf(err, errsz,
-               "gen.kind=partition ограничен n <= 2000: плотный граф дал бы %lld рёбер; для "
-               "больших n передавайте edges явно",
+               "gen.kind=partition is limited to n <= 2000: the dense graph would give %lld edges; for "
+               "larger n pass edges explicitly",
                (long long)n * (n - 1) / 2);
       return 1;
     }
@@ -1486,7 +1489,7 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
     long long minval = x;
     double *a = malloc(sizeof(double) * (size_t)n);
     if (!a) {
-      snprintf(err, errsz, "нет памяти под генератор");
+      snprintf(err, errsz, "out of memory for the generator");
       return 1;
     }
     long long tot = 0;
@@ -1494,8 +1497,8 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
       a[i] = (double)(minval + (long long)(NXT() % (unsigned long long)(maxval - minval + 1)));
     for (int i = 0; i + 1 < n; i++)
       tot += (long long)a[i];
-    // сплит первых n-1 чисел с разностью d in [1..maxval]: тогда a[n-1]=d даёт ровно нулевую
-    // разность
+    // split of the first n-1 numbers with difference d in [1..maxval]: then a[n-1]=d gives an exactly zero
+    // difference
     long long d0 = 0;
     for (int t = 0; t < 20000 && !d0; t++) {
       unsigned long long bits = NXT();
@@ -1511,7 +1514,7 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
       if (dd >= 1 && dd <= maxval)
         d0 = dd;
     }
-    if (!d0) { // детерминированный откат: жадное уравновешивание по убыванию
+    if (!d0) { // deterministic fallback: greedy balancing in descending order
       int *ord = malloc(sizeof(int) * (size_t)n);
       long long L = 0, R = 0;
       for (int i = 0; i + 1 < n; i++)
@@ -1533,7 +1536,7 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
       free(ord);
       d0 = (long long)fabs((double)(L - R));
       if (!d0) {
-        long long bestv = 0; // сдвиг одной вершины: разность станет 2*a_j
+        long long bestv = 0; // shifting one vertex: the difference becomes 2*a_j
         for (int i = 0; i + 1 < n; i++) {
           long long v = 2 * (long long)a[i];
           if (v <= maxval && (!bestv || v < bestv))
@@ -1546,7 +1549,7 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
       free(a);
       snprintf(
           err, errsz,
-          "gen: не удалось посадить разбиение с разностью 1..maxval (maxval=%lld мало для n=%d)",
+          "gen: failed to plant a split with difference 1..maxval (maxval=%lld is too small for n=%d)",
           maxval, n);
       return 1;
     }
@@ -1562,7 +1565,7 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
       free(ew);
       free(h);
       free(a);
-      snprintf(err, errsz, "нет памяти под плотный граф (%d рёбер)", E);
+      snprintf(err, errsz, "out of memory for the dense graph (%d edges)", E);
       return 1;
     }
     double sum2 = 0;
@@ -1590,17 +1593,17 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
     return 0;
   }
   if (!strcmp(jk->str, "bipartite")) {
-    /* MaxCut: J_ij = +|w_ij| (АНТИферромагнитный знак). При J=-|w| оптимум тривиален
-       ("все спины равны"), и тест ничего не доказывает. Со знаком + раскраска по долям
-       режет ВСЕ рёбра => E = -sum|w|, а тождество E = -sum|w| + 2*sum|w| неразрезанных
-       выполняется на любой конфигурации, т.е. -sum|w| — настоящая нижняя граница. */
+    /* MaxCut: J_ij = +|w_ij| (ANTIFERROMAGNETIC sign). With J=-|w| the optimum is trivial
+       ("all spins equal"), and the test proves nothing. With the + sign the colouring by sides
+       cuts ALL edges => E = -sum|w|, and the identity E = -sum|w| + 2*sum|w| of uncut
+       edges holds for any configuration, i.e. -sum|w| is a true lower bound. */
     if (n < 4) {
-      snprintf(err, errsz, "gen.kind=bipartite требует n >= 4 (получено %d)", n);
+      snprintf(err, errsz, "gen.kind=bipartite requires n >= 4 (got %d)", n);
       return 1;
     }
     if (n > 5000) {
       snprintf(err, errsz,
-               "gen.kind=bipartite ограничен n <= 5000; для больших n передавайте edges явно");
+               "gen.kind=bipartite is limited to n <= 5000; for larger n pass edges explicitly");
       return 1;
     }
     long long L = n / 2, R = n - L, cap = L * R;
@@ -1630,7 +1633,7 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
       free(ew);
       free(side);
       free(h);
-      snprintf(err, errsz, "нет памяти под генератор (m=%lld)", mreq);
+      snprintf(err, errsz, "out of memory for the generator (m=%lld)", mreq);
       return 1;
     }
     for (int i = 0; i < n; i++)
@@ -1660,12 +1663,12 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
       free(ew);
       free(side);
       free(h);
-      snprintf(err, errsz, "gen: не удалось построить рёбра (n=%d,m=%lld)", n, mreq);
+      snprintf(err, errsz, "gen: failed to build edges (n=%d,m=%lld)", n, mreq);
       return 1;
     }
     if (got < mreq)
       snprintf(gc->note, sizeof gc->note,
-               "gen.m=%lld: уникальных пар между долями хватило только %lld (повторы отброшены)",
+               "gen.m=%lld: unique cross-side pairs ran out after %lld (duplicates were dropped)",
                mreq, got);
     *pea = ea;
     *peb = eb;
@@ -1699,7 +1702,7 @@ static int gen_build(JVal *gj, int n, unsigned long long sd, int **pea, int **pe
     }
     return 0;
   }
-  snprintf(err, errsz, "gen.kind=\"%s\" неизвестен (доступно: partition, bipartite)", jk->str);
+  snprintf(err, errsz, "gen.kind=\"%s\" unknown (available: partition, bipartite)", jk->str);
   return 1;
 #undef NXT
 }
@@ -1708,7 +1711,7 @@ static int cmp_ull(const void *a, const void *b) {
   unsigned long long x = *(const unsigned long long *)a, y = *(const unsigned long long *)b;
   return x < y ? -1 : (x > y ? 1 : 0);
 }
-static int run_json_dom(JVal *root, FILE *out) { // root освобождает вызывающий
+static int run_json_dom(JVal *root, FILE *out) { // the caller frees root
   double t0 = now();
   Warn wa;
   wa.c = 0;
@@ -1727,40 +1730,37 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
 
   for (size_t i = 0; i < root->nkey; i++)
     if (!is_key_ok(root->key[i]))
-      warn_add(&wa, "неизвестный ключ '%s' — проигнорирован (возможно опечатка в имени параметра)",
+      warn_add(&wa, "unknown key '%s' — ignored (possible typo in a parameter name)",
                root->key[i]);
 
   JVal *jn = jget(root, "n");
   if (!jn)
-    FAIL("нет обязательного поля 'n'");
+    FAIL("missing required field 'n'");
   if (jn->type != J_NUM)
-    FAIL("'n' должно быть числом");
+    FAIL("'n' must be a number");
   if (jn->num != floor(jn->num) || jn->num < 1)
-    FAIL("'n' должно быть целым >= 1 (получено %g)", jn->num);
+    FAIL("'n' must be an integer >= 1 (got %g)", jn->num);
   int n = (int)jn->num;
   if (n > MAX_N)
-    FAIL("'n' слишком велико: %d > %d", n, MAX_N);
+    FAIL("'n' too large: %d > %d", n, MAX_N);
 
   JVal *jh = jget(root, "h");
   double *h = calloc((size_t)n, sizeof(double));
-  int nhzero = 0;
   if (jh) {
     if (jh->type == J_NULL)
-      warn_add(&wa, "'h' = null => все поля приняты 0");
+      warn_add(&wa, "'h' = null => all fields taken as 0");
     else if (jh->type == J_ARR) {
       if ((int)jh->nitem != n)
-        FAIL("длина 'h' = %zu, а 'n' = %d — должны совпадать", jh->nitem, n);
+        FAIL("'h' length = %zu, but 'n' = %d — they must match", jh->nitem, n);
       for (int i = 0; i < n; i++) {
         if (jh->item[i]->type != J_NUM)
-          FAIL("'h[%d]' не число", i);
+          FAIL("'h[%d]' is not a number", i);
         h[i] = jh->item[i]->num;
-        if (h[i] == 0)
-          nhzero++;
       }
     } else
-      FAIL("'h' должно быть массивом чисел длиной n или null");
+      FAIL("'h' must be an array of numbers of length n, or null");
   } else if (!jget(root, "gen"))
-    warn_add(&wa, "'h' не передан => поля равны 0");
+    warn_add(&wa, "'h' not provided => the fields are 0");
 
   JVal *je = jget(root, "edges");
   int *ea = NULL, *eb = NULL, *keep_idx = NULL;
@@ -1768,9 +1768,9 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   int m = 0, selfloops = 0, nofield = 0;
   if (je) {
     if (je->type != J_ARR)
-      FAIL("'edges' должно быть массивом [u,v,w]");
+      FAIL("'edges' must be an array of [u,v,w]");
     if (je->nitem > MAX_EDGES)
-      FAIL("слишком много рёбер: %zu > %d", je->nitem, MAX_EDGES);
+      FAIL("too many edges: %zu > %d", je->nitem, MAX_EDGES);
     size_t E1 = je->nitem ? je->nitem : 1;
     ea = malloc(sizeof(int) * E1);
     eb = malloc(sizeof(int) * E1);
@@ -1779,37 +1779,37 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
     for (size_t k = 0; k < je->nitem; k++) {
       JVal *e = je->item[k];
       if (e->type != J_ARR || e->nitem < 2)
-        FAIL("edges[%zu]: ожидался массив [u,v,w] (или [u,v] => w=1)", k);
+        FAIL("edges[%zu]: expected an array [u,v,w] (or [u,v] => w=1)", k);
       if (e->nitem > 3)
-        warn_add(&wa, "edges[%zu]: элементов больше трёх — лишние игнорируются", k);
+        warn_add(&wa, "edges[%zu]: more than three items — extras are ignored", k);
       JVal *ju = e->item[0], *jv = e->item[1], *jw = e->nitem >= 3 ? e->item[2] : NULL;
       if (ju->type != J_NUM || jv->type != J_NUM)
-        FAIL("edges[%zu]: индексы должны быть числами", k);
+        FAIL("edges[%zu]: indices must be numbers", k);
       double du = ju->num, dv = jv->num;
       if (du != floor(du) || dv != floor(dv))
-        FAIL("edges[%zu]: индексы не целые (%g, %g)", k, du, dv);
+        FAIL("edges[%zu]: indices are not integers (%g, %g)", k, du, dv);
       int u = (int)du, v = (int)dv;
-      // индекс вне диапазона = задача собрана неверно (частая причина — 1-based).
-      // Молча выбросить ребро = решить другую задачу и выдать правдоподобный ответ: только ошибка.
+      // an out-of-range index means the task was built wrong (a frequent cause: 1-based indices).
+      // Silently dropping the edge = solving a different task and returning a plausible answer: it must be an error.
       if (u < 0 || v < 0 || u >= n || v >= n) {
         free(ea);
         free(eb);
         free(ew);
         free(keep_idx);
         free(h);
-        FAIL("edges[%zu]: индекс вне диапазона 0..%d (u=%d, v=%d) — вероятно 1-based индексы", k,
+        FAIL("edges[%zu]: index out of range 0..%d (u=%d, v=%d) — probably 1-based indices", k,
              n - 1, u, v);
       }
       double w = 1.0;
       if (jw) {
         if (jw->type != J_NUM)
-          FAIL("edges[%zu]: вес должен быть числом", k);
+          FAIL("edges[%zu]: the weight must be a number", k);
         w = jw->num;
       } else {
         nofield++;
       }
       if (!isfinite(w))
-        FAIL("edges[%zu]: вес не конечен (%g)", k, w);
+        FAIL("edges[%zu]: the weight is not finite (%g)", k, w);
       if (u == v) {
         selfloops++;
         continue;
@@ -1821,11 +1821,11 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
       m++;
     }
     if (nofield)
-      warn_add(&wa, "%d рёбер без веса — вес принят 1.0", nofield);
+      warn_add(&wa, "%d edges without a weight — the weight was taken as 1.0", nofield);
     if (selfloops)
-      warn_add(&wa, "пропущено рёбер u==v: %d (в энергии это константа, на оптимум не влияет)",
+      warn_add(&wa, "edges skipped with u==v: %d (a constant in the energy, does not affect the optimum)",
                selfloops);
-    if (m > 1) { // параллельные рёбра: J_ij складывается — агенту стоит об этом знать
+    if (m > 1) { // parallel edges: J_ij accumulates — the agent should know about it
       unsigned long long *kk = malloc(sizeof(unsigned long long) * (size_t)m);
       for (int q = 0; q < m; q++) {
         int a = ea[q], b = eb[q];
@@ -1843,61 +1843,60 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
           dups++;
       if (dups)
         warn_add(&wa,
-                 "параллельных рёбер (одна пара вершин встречается повторно): %d — их веса "
-                 "складываются в J_ij",
+                 "parallel edges (the same vertex pair repeats): %d — their weights "
+                 "are summed into J_ij",
                  dups);
       free(kk);
     }
   } else if (!jget(root, "gen"))
-    warn_add(&wa, "'edges' не передан => задача только из поля h, решается тривиально");
+    warn_add(&wa, "'edges' not provided => the task is field-only (h) and solves trivially");
 
   int hp = 0;
   double budget_ms = jnum(root, "budget_ms", 1000.0, &hp);
   if (hp) {
     JVal *v = jget(root, "budget_ms");
     if (v->type != J_NUM)
-      FAIL("'budget_ms' должно быть числом");
+      FAIL("'budget_ms' must be a number");
     budget_ms = v->num;
   }
   if (!(budget_ms > 0))
-    FAIL("'budget_ms' должно быть > 0 (получено %g)", budget_ms);
+    FAIL("'budget_ms' must be > 0 (got %g)", budget_ms);
   if (budget_ms > 600000) {
-    warn_add(&wa, "budget_ms=%.0f урезан до 600000 мс", budget_ms);
+    warn_add(&wa, "budget_ms=%.0f clamped to 600000 ms", budget_ms);
     budget_ms = 600000;
   }
 
-  int R = 8, rp = 0;
+  int R = 8;
   JVal *jr = jget(root, "replicas");
   if (jr) {
     if (jr->type != J_NUM)
-      FAIL("'replicas' должно быть числом");
+      FAIL("'replicas' must be a number");
     double d = jr->num;
     if (d != floor(d) || d < 1)
-      FAIL("'replicas' должно быть целым >= 1 (получено %g)", d);
+      FAIL("'replicas' must be an integer >= 1 (got %g)", d);
     R = (int)d;
     if (R > MAX_REPLICA) {
-      warn_add(&wa, "replicas=%d уменьшено до %d", R, MAX_REPLICA);
+      warn_add(&wa, "replicas=%d reduced to %d", R, MAX_REPLICA);
       R = MAX_REPLICA;
     }
-    rp = 1;
   }
   int maxth = omp_get_max_threads();
   if (R > maxth)
     warn_add(&wa,
-             "replicas=%d > потоков (%d): реплики разложатся по пулу — корректно, но медленнее", R,
+             "replicas=%d > threads (%d): replicas will be spread over the pool — correct, but slower", R,
              maxth);
 
   int topk_n = 5;
   JVal *jtk = jget(root, "top_k");
   if (jtk) {
     if (jtk->type != J_NUM)
-      FAIL("'top_k' должно быть числом");
+      FAIL("'top_k' must be a number");
     double d = jtk->num;
     if (d != floor(d) || d < 1)
-      FAIL("'top_k' должно быть целым >= 1 (получено %g)", d);
+      FAIL("'top_k' must be an integer >= 1 (got %g)", d);
     topk_n = (int)d;
     if (topk_n > MAX_TOPK) {
-      warn_add(&wa, "top_k=%d уменьшено до %d", topk_n, MAX_TOPK);
+      warn_add(&wa, "top_k=%d reduced to %d", topk_n, MAX_TOPK);
       topk_n = MAX_TOPK;
     }
   }
@@ -1906,14 +1905,14 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   JVal *ja = jget(root, "algo");
   if (ja) {
     if (ja->type != J_STR)
-      FAIL("'algo' должно быть строкой \"pt\" или \"sa\"");
+      FAIL("'algo' must be a string \"pt\" or \"sa\"");
     if (strcmp(ja->str, "pt") && strcmp(ja->str, "sa"))
-      FAIL("'algo' должно быть \"pt\" или \"sa\" (получено \"%s\")", ja->str);
+      FAIL("'algo' must be \"pt\" or \"sa\" (got \"%s\")", ja->str);
     snprintf(algo, sizeof algo, "%s", ja->str);
   }
   if (R == 1 && !strcmp(algo, "pt")) {
     strcpy(algo, "sa");
-    warn_add(&wa, "replicas=1 => PT вырожден, включён algo=sa");
+    warn_add(&wa, "replicas=1 => PT is degenerate, switching to algo=sa");
   }
 
   int have_min = 0, have_max = 0;
@@ -1921,13 +1920,13 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   JVal *jmin = jget(root, "t_min"), *jmax = jget(root, "t_max");
   if (jmin) {
     if (jmin->type != J_NUM)
-      FAIL("'t_min' должно быть числом");
+      FAIL("'t_min' must be a number");
     tmin = jmin->num;
     have_min = 1;
   }
   if (jmax) {
     if (jmax->type != J_NUM)
-      FAIL("'t_max' должно быть числом");
+      FAIL("'t_max' must be a number");
     tmax = jmax->num;
     have_max = 1;
   }
@@ -1936,13 +1935,13 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   JVal *jrd = jget(root, "rounds");
   if (jrd) {
     if (jrd->type != J_NUM)
-      FAIL("'rounds' должно быть числом");
+      FAIL("'rounds' must be a number");
     double d = jrd->num;
     if (d != floor(d) || d < 0)
-      FAIL("'rounds' должно быть целым >= 0");
+      FAIL("'rounds' must be an integer >= 0");
     rounds = (long long)d;
     if (rounds > 2000000000LL)
-      FAIL("'rounds' слишком велико (> 2e9)");
+      FAIL("'rounds' is too large (> 2e9)");
   }
 
   unsigned long long seed = 0;
@@ -1950,10 +1949,10 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   JVal *jsd = jget(root, "seed");
   if (jsd) {
     if (jsd->type != J_NUM)
-      FAIL("'seed' должно быть числом");
+      FAIL("'seed' must be a number");
     double d = jsd->num;
     if (d != floor(d))
-      FAIL("'seed' должно быть целым");
+      FAIL("'seed' must be an integer");
     long long sd = (long long)d;
     if (sd < 0)
       sd = -sd;
@@ -1966,7 +1965,7 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
     if (!seed)
       seed = 1;
     warn_add(&wa,
-             "seed не передан — взят %llu; эхо в выводе, передавайте его для воспроизводимости",
+             "seed not provided — took %llu; it is echoed in the output, pass it for reproducibility",
              seed);
   }
   rs = sm64(seed);
@@ -1979,51 +1978,51 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
     init = malloc((size_t)n);
     if (ji->type == J_STR) {
       if ((int)ji->slen != n)
-        FAIL("длина строки 'init' = %zu, а n = %d", ji->slen, n);
+        FAIL("'init' string length = %zu, but n = %d", ji->slen, n);
       if (decode_sol(ji->str, n, init) < 0)
-        FAIL("'init' должен содержать только '+' и '-'");
+        FAIL("'init' must contain only '+' and '-'");
     } else if (ji->type == J_ARR) {
       if ((int)ji->nitem != n)
-        FAIL("длина 'init' = %zu, а n = %d", ji->nitem, n);
+        FAIL("'init' length = %zu, but n = %d", ji->nitem, n);
       for (int i = 0; i < n; i++) {
         JVal *x = ji->item[i];
         if (x->type != J_NUM || (x->num != 1 && x->num != -1))
-          FAIL("init[%d] должен быть +1 или -1", i);
+          FAIL("init[%d] must be +1 or -1", i);
         init[i] = (signed char)x->num;
       }
     } else
-      FAIL("'init' должен быть массивом ±1 или строкой '+'/'-' длиной n");
+      FAIL("'init' must be an array of ±1 or a string of '+'/'-' of length n");
   }
 
   int want_solutions = 0;
   JVal *jws = jget(root, "want_solutions");
   if (jws) {
     if (jws->type != J_BOOL)
-      FAIL("'want_solutions' должно быть true/false");
+      FAIL("'want_solutions' must be true/false");
     want_solutions = jws->boolean;
   }
   int warm_greedy = 1;
   JVal *jwg = jget(root, "warm_greedy");
   if (jwg) {
     if (jwg->type != J_BOOL)
-      FAIL("'warm_greedy' должно быть true/false");
+      FAIL("'warm_greedy' must be true/false");
     warm_greedy = jwg->boolean;
   }
 
   JVal *jgen = jget(root, "gen");
   if (jgen && jgen->type != J_NULL) {
     if (jh || je)
-      FAIL("'gen' нельзя задавать вместе с 'h'/'edges': источник задачи должен быть один");
+      FAIL("'gen' cannot be combined with 'h'/'edges': there must be a single task source");
     free(h);
     h = NULL;
     char gerr[400];
     gerr[0] = 0;
     if (gen_build(jgen, n, seed, &ea, &eb, &ew, &m, &h, &gc, gerr, sizeof gerr))
-      FAIL("%s", gerr[0] ? gerr : "ошибка генератора задачи");
+      FAIL("%s", gerr[0] ? gerr : "task generator error");
     if (gc.note[0])
       warn_add(&wa, "%s", gc.note);
     warn_add(&wa,
-             "gen.kind=%s: граф построен решателем (%d рёбер); доказанный оптимум %.10g — см. "
+             "gen.kind=%s: the graph was built by the solver (%d edges); provable optimum %.10g — see "
              "certificate",
              gc.kind, m, gc.optimum);
   }
@@ -2033,16 +2032,14 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   free(ew);
   free(h);
   free(keep_idx);
-  double S_scale = 0;
   GStats st;
   graph_stats(g, &st);
-  S_scale = st.fmean;
   int allzero = (st.edges == 0 && st.hmax == 0);
   if (allzero)
     warn_add(&wa,
-             "все веса и поля нулевые: любая конфигурация оптимальна, авто-температуры условны");
+             "all weights and fields are zero: any configuration is optimal, auto temperatures are nominal");
 
-  // 0 = оба края заданы, 1 = авто по статистике графа, 2 = задан только один край
+  // 0 = both ends given, 1 = auto from graph statistics, 2 = only one end given
   int tsrc_auto = (have_min && have_max) ? 0 : ((have_min || have_max) ? 2 : 1);
   if (tsrc_auto) {
     double a, b;
@@ -2053,19 +2050,19 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
       tmax = b;
     if (have_min && !have_max) {
       tmax = 50.0 * tmin;
-      warn_add(&wa, "t_max не передан => взят 50*t_min=%g (узкая лестница убивает PT)", tmax);
+      warn_add(&wa, "t_max not provided => took 50*t_min=%g (a narrow ladder kills PT)", tmax);
     }
     if (have_max && !have_min) {
       tmin = tmax / 50.0;
-      warn_add(&wa, "t_min не передан => взят t_max/50=%g", tmin);
+      warn_add(&wa, "t_min not provided => took t_max/50=%g", tmin);
     }
   }
   if (!(tmin > 0))
-    FAIL("t_min должно быть > 0 (получено %g)", tmin);
+    FAIL("t_min must be > 0 (got %g)", tmin);
   if (!(tmax > tmin))
-    FAIL("нужно t_max > t_min (t_min=%g, t_max=%g)", tmin, tmax);
+    FAIL("t_max > t_min is required (t_min=%g, t_max=%g)", tmin, tmax);
   if (tmax > 1e12)
-    FAIL("t_max вне разумного диапазона (%g)", tmax);
+    FAIL("t_max is outside a reasonable range (%g)", tmax);
 
   double secs = budget_ms / 1000.0;
   signed char *sg = malloc((size_t)n);
@@ -2129,11 +2126,11 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   if (!tk->count)
     topk_add(tk, best, sb);
   memcpy(sb, tk->S[0], (size_t)n);
-  // страховка: никогда не сообщать энергию ниже точного минимума из-за инкрементального дрейфа
+  // safety net: never report an energy below the exact minimum due to incremental drift
   if (tk->count) {
     for (int i = 0; i < tk->count; i++)
       tk->E[i] = energy(g, tk->S[i]);
-    // пересчёт мог нарушить порядок — сортируем и чистим дубли через пересборку из копий
+    // the recompute may have broken the order — re-sort and dedup by rebuilding from copies
     int cnt = tk->count;
     double *ce = malloc(sizeof(double) * (size_t)cnt);
     signed char **cs = malloc(sizeof(signed char *) * (size_t)cnt);
@@ -2151,8 +2148,8 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
     free(cs);
   }
 
-  // полировка жадным спуском из каждого кандидата (отделяет качество лестницы от качества local
-  // search)
+  // polish each candidate by greedy descent (separates the ladder quality from the local
+  // search quality)
   {
     int cnt = tk->count;
     double pg = 0;
@@ -2192,7 +2189,7 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   if (el_wall <= 0)
     el_wall = 1e-9;
 
-  /* ---------- вывод ---------- */
+  /* ---------- output ---------- */
   fputs("{\n", out);
   fputs("  \"ok\": true,\n", out);
   fprintf(out, "  \"engine\": \"qbsolve %s\",\n", QB_VERSION);
@@ -2206,7 +2203,7 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
         pstr_esc(out, nm->str);
         fputs(",\n", out);
       } else
-        warn_add(&wa, "'name' должен быть строкой — проигнорирован");
+        warn_add(&wa, "'name' must be a string — ignored");
     }
   }
   fprintf(out, "  \"n\": %d,\n  \"edges_used\": %d,\n", n, m);
@@ -2238,7 +2235,7 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
     fputs("}", out);
   }
   if (!tk->count)
-    fputs("\n    {\"rank\": 1, \"energy\": null, \"note\": \"нет решений\"}", out);
+    fputs("\n    {\"rank\": 1, \"energy\": null, \"note\": \"no solutions\"}", out);
   fputs("],\n", out);
 
   if (warm_greedy && greedy_e < 1e299) {
@@ -2287,8 +2284,8 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   }
   fputs("], \"auto_rule\": ", out);
   fputs(tsrc_auto == 1 ? "\"t_max=local_field_mean/3, t_min=0.02*local_field_mean\""
-                       : (tsrc_auto == 2 ? "\"задан только один край: второй вычислен из него (x50 "
-                                           "или /50), не из статистики графа\""
+                       : (tsrc_auto == 2 ? "\"only one end given: the other computed from it (x50 "
+                                           "or /50), not from graph statistics\""
                                          : "null"),
         out);
   fputs("},\n", out);
@@ -2313,7 +2310,7 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   fprintf(out, ", \"solutions_unique\": %d, \"solutions_dup_rejected\": %lld", tk->count,
           (long long)tk->dups);
   fprintf(out,
-          ", \"weight_storage\": \"float32 CSR (веса %g..%g округлены к float)\", \"input_edges\": "
+          ", \"weight_storage\": \"float32 CSR (weights %g..%g rounded to float)\", \"input_edges\": "
           "%zu}",
           st.wmax, -st.wmax, je ? je->nitem : (gc.used ? gc.m_gen : 0));
   fputs(",\n", out);
@@ -2326,16 +2323,16 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
     pstr_esc(out, gc.kind);
     fputs(",\n    \"claim\": ", out);
     fputs(ispart
-              ? "\"E(s)=(sum a_i*s_i)^2 - sum a_i^2 (тождество при J_ij=2*a_i*a_j, h_i=0) => E >= "
-                "-sum a_i^2; разбиение с нулевой разностью посажено генератором\""
-              : "\"при J_ij=+|w_ij| каждое ребро даёт -|w| если разрезано и +|w| если нет, значит "
-                "E = -sum|w| + 2*sum|w| неразрезанных >= -sum|w|; рёбра идут только между долями "
-                "из sides, поэтому разрезаны могут быть все сразу (раскраска по сторонам)\"",
+              ? "\"E(s)=(sum a_i*s_i)^2 - sum a_i^2 (identity for J_ij=2*a_i*a_j, h_i=0) => E >= "
+                "-sum a_i^2; a split with zero difference is planted by the generator\""
+              : "\"with J_ij=+|w_ij| every edge contributes -|w| if cut and +|w| if not, hence "
+                "E = -sum|w| + 2*sum|w| of uncut >= -sum|w|; edges run only between different sides in the "
+                "sides field, so all of them can be cut at once (colouring by sides)\"",
           out);
     fputs(",\n    \"provable_optimum\": ", out);
     pj(out, gc.optimum, 12);
     fputs(", \"optimum_expr\": ", out);
-    fputs(ispart ? "\"-sum_i a_i^2\"" : "\"-sum_k |w_k| (достигается разрезом по долям sides)\"",
+    fputs(ispart ? "\"-sum_i a_i^2\"" : "\"-sum_k |w_k| (attained by the cut along the sides)\"",
           out);
     fputs(",\n    \"attained\": ", out);
     fputs(att ? "true" : "false", out);
@@ -2366,7 +2363,7 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
       fputs(", \"identity_abs_err\": ", out);
       pj(out, fabs(e_id - best_energy), 8);
       if (fabs(s2 + gc.optimum) > 1e-6)
-        warn_add(&wa, "gen=partition: несостыковка sum a_i^2 внутри генератора");
+        warn_add(&wa, "gen=partition: sum a_i^2 mismatch inside the generator");
     } else {
       double uncut_w = 0;
       int uncut_e = 0;
@@ -2405,7 +2402,7 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
         fputs("null", out);
     }
     if (!att)
-      warn_add(&wa, "gen=%s: доказанный оптимум %.10g за бюджет не достигнут, остаток %.10g",
+      warn_add(&wa, "gen=%s: the provable optimum %.10g was not reached within the budget, residual %.10g",
                gc.kind, gc.optimum, best_energy - gc.optimum);
     fputs("\n  },\n", out);
   }
@@ -2424,12 +2421,11 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   }
   fputs("],\n", out);
   fputs("  \"notes\": [\n", out);
-  fputs("    \"обмены PT меняют только конфигурации; температуры закреплены за слотами\",\n", out);
-  fputs("    \"swap_acceptance[i] относится к границе реплик (i, i+1), длина = replicas-1\",\n",
+  fputs("    \"PT swaps exchange configurations only; temperatures stay pinned to slots\",\n", out);
+  fputs("    \"swap_acceptance[i] refers to the replica boundary (i, i+1), length = replicas-1\",\n",
         out);
-  fputs("    \"rounds=0 => anytime по wall-clock: для точного A/B задавайте rounds и seed\",\n",
-        out);
-  fputs("    \"энергии пересчитаны точно по CSR перед выводом, инкрементальный дрейф исключён\"\n",
+  fputs("    \"rounds=0 => anytime by wall-clock: for an exact A/B pass rounds and seed\",\n", out);
+  fputs("    \"energies are recomputed exactly from the CSR before output, incremental drift excluded\"\n",
         out);
   fputs("  ]\n}\n", out);
 #undef FAIL
@@ -2444,9 +2440,9 @@ static int run_json_dom(JVal *root, FILE *out) { // root освобождает 
   return 0;
 }
 
-// публичная точка входа JSON-режима: разбор + семантика + вывод
+// public entry point of JSON mode: parse + semantics + output
 static int run_json(const char *buf, size_t len, FILE *out) {
-  const char *emsg = "ошибка разбора";
+  const char *emsg = "parse error";
   size_t epos = 0;
   JVal *root = jparse(buf, len, &epos, &emsg);
   if (!root) {
@@ -2456,7 +2452,7 @@ static int run_json(const char *buf, size_t len, FILE *out) {
   }
   if (root->type != J_OBJ) {
     jfree(root);
-    emit_fail(out, "корень входного JSON должен быть объектом {...}", 0);
+    emit_fail(out, "the root of the input JSON must be an object {...}", 0);
     return 1;
   }
   int rc = run_json_dom(root, out);
@@ -2465,7 +2461,7 @@ static int run_json(const char *buf, size_t len, FILE *out) {
 }
 
 /* ======================================================================================
-   jsonselftest — приёмка JSON-режима: парсер, end-to-end, инварианты выхода
+   jsonselftest — acceptance of JSON mode: parser, end-to-end, output invariants
    ====================================================================================== */
 static int st_checks = 0, st_fails = 0;
 #define CHECK(cond, ...)                                                                           \
@@ -2487,7 +2483,7 @@ static char *capture(const char *input, int *rc) {
   }
   int l = strlen(input);
   int seen = 0;
-  // тихий stdout-шум не ожидается; run_json пишет только JSON
+  // silent stdout noise is not expected; run_json writes only JSON
   *rc = run_json(input, (size_t)l, tf);
   fflush(tf);
   long sz = ftell(tf);
@@ -2512,8 +2508,108 @@ static JVal *parse_ok(const char *s) {
   JVal *v = jparse(s, strlen(s), &p, &e);
   return v;
 }
+// strict UTF-8 validator (RFC 3629): truncation, bad continuation bytes, overlong forms,
+// encoded surrogates and code points > U+10FFFF all count as corruption.
+static int utf8_ok(const char *s) {
+  const unsigned char *p = (const unsigned char *)s;
+  while (*p) {
+    unsigned c = *p++;
+    if (c < 0x80)
+      continue;
+    int need;
+    unsigned cp, min;
+    if (c >= 0xC2 && c <= 0xDF)
+      need = 1, cp = c & 0x1F, min = 0x80;
+    else if (c >= 0xE0 && c <= 0xEF)
+      need = 2, cp = c & 0x0F, min = 0x800;
+    else if (c >= 0xF0 && c <= 0xF4)
+      need = 3, cp = c & 0x07, min = 0x10000;
+    else
+      return 0; // 0x80..0xC1 and 0xF5..0xFF — invalid sequence start
+    for (int i = 0; i < need; i++) {
+      unsigned d = *p++;
+      if (d < 0x80 || d > 0xBF)
+        return 0;
+      cp = (cp << 6) | (d & 0x3F);
+    }
+    if (cp < min || cp > 0x10FFFF)
+      return 0;
+    if (cp >= 0xD800 && cp <= 0xDFFF)
+      return 0;
+  }
+  return 1;
+}
+// regression for the "dangling errmsg from jparse" UB: the message must be valid UTF-8
+// and must NOT change after subsequent jparse calls (those are exactly what trampled the dead frame)
+static void t_errmsg_utf8(void) {
+  puts("[1b] error text: valid UTF-8 and still alive after returning from jparse");
+  // first the validator itself — otherwise the check below could be vacuous
+  const char *good[] = {"ascii", "naïve", "parse error (offset 21)", "\xc3\xa9", // é
+                        "\xe2\x82\xac",                                            // €
+                        "\xf0\x9f\x98\x80",                                        // emoji
+        ""};
+  for (size_t i = 0; i < sizeof good / sizeof good[0]; i++)
+    CHECK(utf8_ok(good[i]), "validator shaved off a correct UTF-8 string #%zu: %s", i, good[i]);
+  const char *evil[] = {
+      "\x80",                     // lone continuation byte
+      "\xc3",                     // truncated 2-byte sequence
+      "\xd0\xbd\xd0",             // truncated mid-Cyrillic sequence
+      "\xc0\xaf",                 // overlong '/'
+      "\xe0\x80\x80",             // overlong NUL
+      "\xed\xa0\x80",             // surrogate D800
+      "\xf4\x90\x80\x80",         // > U+10FFFF
+      "\xf5\x80\x80\x80",         // invalid start byte F5
+      "\xd0\x41",                 // bad continuation byte
+      "text\xfe\xff"};
+  for (size_t i = 0; i < sizeof evil / sizeof evil[0]; i++)
+    CHECK(!utf8_ok(evil[i]), "validator missed broken UTF-8 #%zu", i);
 
-// независимая перепроверка энергии: прямо из входного DOM, двойная арифметика (не CSR-float)
+  // 1) a direct jparse call: the error text must outlive the frame
+  const char *bad[] = {"{\"n\": 4, \"h\": [1,2,", "{\"n\": 4, \"h\": [1,2,}", "[1,", "tru",
+                       "{\"n\":4,\"h\":[1,2,,]}", "{\"a\":1} x", "\"\\u12", "{", "", "[1,]"};
+  const char *kept[sizeof bad / sizeof bad[0]];
+  size_t keptlen[sizeof bad / sizeof bad[0]];
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    size_t p = 0;
+    const char *e = NULL;
+    JVal *v = jparse(bad[i], strlen(bad[i]), &p, &e);
+    CHECK(v == NULL, "expected a rejection on case %zu: %s", i, bad[i]);
+    if (v)
+      jfree(v);
+    CHECK(e && e[0], "empty error message on case %zu", i);
+    CHECK(e && utf8_ok(e), "the error message is not UTF-8 on case %zu: [%s]", i,
+          e ? e : "(null)");
+    kept[i] = e;
+    keptlen[i] = e ? strlen(e) : 0;
+  }
+  // all messages point to the same thread-local buffer — this is expected and
+  // safer than a dead stack frame; check that they are at least not garbage
+  for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+    CHECK(kept[i] && utf8_ok(kept[i]),
+          "after a series of jparse calls the message became garbage (case %zu: %s): [%.*s]", i, bad[i],
+          keptlen[i] > 60 ? 60 : (int)keptlen[i], kept[i] ? kept[i] : "");
+  }
+  // 2) the full run_json -> emit_fail path: the "error" field in the output is valid UTF-8
+  int rc;
+  char *o = capture("{\"n\": 4, \"h\": [1,2,\n", &rc);
+  JVal *v = o ? parse_ok(o) : NULL;
+  CHECK(rc == 1 && v != NULL, "corrupted input produced no readable JSON failure: %.120s", o ? o : "(null)");
+  if (v) {
+    JVal *ok = jget(v, "ok");
+    JVal *er = jget(v, "error");
+    CHECK(ok && ok->type == J_BOOL && ok->boolean == 0, "expected ok:false");
+    CHECK(er && er->type == J_STR && er->slen > 0, "no non-empty error string");
+    CHECK(er && er->type == J_STR && utf8_ok(er->str), "the error field is not valid UTF-8: %.*s",
+          (int)(er && er->type == J_STR ? er->slen : 0), er && er->str ? er->str : "");
+    CHECK(er && er->type == J_STR && strstr(er->str, "offset") != NULL,
+          "the message carries no offset (nothing for the agent to rely on): %s",
+          er && er->str ? er->str : "");
+    jfree(v);
+  }
+  free(o);
+}
+
+  // independent energy re-check: straight from the input DOM, double arithmetic (not CSR-float)
 static double energy_from_input(JVal *in, const signed char *s, int n, int *ok) {
   double e = 0;
   *ok = 1;
@@ -2591,52 +2687,52 @@ static char *graph_to_json(int n, Graph *g, const char *tail) {
         b = realloc(b, cap);
       }
     }
-  // tail может сам закрывать объект — не добавляем вторую '}'
+  // tail may close the object itself — do not append a second '}' 
   int selfclosed = tail && *tail && tail[strlen(tail) - 1] == '}';
   pos += (size_t)snprintf(b + pos, cap - pos, "]%s%s", tail ? tail : "", selfclosed ? "" : "}");
   return b;
 }
 
 static void t_parser(void) {
-  puts("[1] парсер JSON");
+  puts("[1] JSON parser");
   JVal *v = parse_ok(
       "{\"n\":5,\"a\":[-1.5,2e3,true,false,null,\"x\\u00e9\\\\\\\"y\"],\"o\":{\"k\":\"v\"}}");
-  CHECK(v != NULL, "базовый документ не разобрался");
+  CHECK(v != NULL, "the base document failed to parse");
   if (v) {
-    CHECK(v->type == J_OBJ && v->nkey == 3, "ожидался объект из 3 ключей");
+    CHECK(v->type == J_OBJ && v->nkey == 3, "expected an object of 3 keys");
     JVal *n = jget(v, "n");
     CHECK(n && n->type == J_NUM && n->num == 5, "n != 5");
     JVal *a = jget(v, "a");
-    CHECK(a && a->type == J_ARR && a->nitem == 6, "массив a != 6 элементов");
+    CHECK(a && a->type == J_ARR && a->nitem == 6, "array a != 6 items");
     if (a && a->nitem == 6) {
-      CHECK(a->item[0]->type == J_NUM && fabs(a->item[0]->num + 1.5) < 1e-12, "-1.5 не разобран");
+      CHECK(a->item[0]->type == J_NUM && fabs(a->item[0]->num + 1.5) < 1e-12, "-1.5 not parsed");
       CHECK(a->item[1]->type == J_NUM && a->item[1]->num == 2000, "2e3 != 2000");
-      CHECK(a->item[2]->type == J_BOOL && a->item[2]->boolean == 1, "true не тот");
-      CHECK(a->item[3]->type == J_BOOL && a->item[3]->boolean == 0, "false не тот");
-      CHECK(a->item[4]->type == J_NULL, "null не тот");
+      CHECK(a->item[2]->type == J_BOOL && a->item[2]->boolean == 1, "true is wrong");
+      CHECK(a->item[3]->type == J_BOOL && a->item[3]->boolean == 0, "false is wrong");
+      CHECK(a->item[4]->type == J_NULL, "null is wrong");
       CHECK(a->item[5]->type == J_STR && a->item[5]->slen == 6,
-            "строка с escape: длина %zu (ожидалось 6: x é \\ \" y)", a->item[5]->slen);
+            "escaped string: length %zu (expected 6: x é \\ \" y)", a->item[5]->slen);
       CHECK(a->item[5]->type == J_STR && !memcmp(a->item[5]->str, "x\303\251\\\"y", 6),
-            "escape-содержимое неверно");
+            "the escape contents are wrong");
     }
     JVal *o = jget(v, "o");
-    CHECK(o && o->type == J_OBJ && jget(o, "k"), "вложенный объект/k потерян");
+    CHECK(o && o->type == J_OBJ && jget(o, "k"), "nested object/k lost");
     jfree(v);
   }
-  CHECK(parse_ok("{}") != NULL, "пустой объект не разбирается");
-  CHECK(parse_ok("[]") != NULL, "пустой массив не разбирается");
-  CHECK(parse_ok("[ [1,[2]] ]") != NULL, "вложенные массивы");
-  CHECK(parse_ok("\xef\xbb\xbf{\"a\":1}") != NULL, "UTF-8 BOM должен игнорироваться");
-  CHECK(parse_ok("{\r\n\"a\":1,\r\n\"b\":[1,2]\r\n}") != NULL, "CRLF + отступы");
-  CHECK(parse_ok("\"\\ud83d\\ude00\"") != NULL, "суррогатная пара");
+  CHECK(parse_ok("{}") != NULL, "an empty object does not parse");
+  CHECK(parse_ok("[]") != NULL, "an empty array does not parse");
+  CHECK(parse_ok("[ [1,[2]] ]") != NULL, "nested arrays");
+  CHECK(parse_ok("\xef\xbb\xbf{\"a\":1}") != NULL, "a UTF-8 BOM must be ignored");
+  CHECK(parse_ok("{\r\n\"a\":1,\r\n\"b\":[1,2]\r\n}") != NULL, "CRLF + indentation");
+  CHECK(parse_ok("\"\\ud83d\\ude00\"") != NULL, "a surrogate pair");
   {
     JVal *u = parse_ok("\"\\ud83d\\ude00\"");
     if (u) {
-      CHECK(u->slen == 4, "эмодзи должен быть 4 байта UTF-8, %zu", u->slen);
+      CHECK(u->slen == 4, "an emoji must be 4 UTF-8 bytes, got %zu", u->slen);
       jfree(u);
     }
   }
-  // обязательно должен ОТВЕРГАТЬ
+  // must REJECT
   const char *bad[] = {"{",           "[",           "{\"a\"}",          "{\"a\":}",   "[1,]",
                        "{'a':1}",     "01",          "{\"a\":+1}",       "{\"a\":.5}", "{\"a\":1.}",
                        "{\"a\":1e}",  "{\"a\":NaN}", "{\"a\":Infinity}", "[1] [2]",    "tru",
@@ -2646,25 +2742,25 @@ static void t_parser(void) {
     size_t p = 0;
     const char *e = NULL;
     JVal *x = jparse(bad[i], strlen(bad[i]), &p, &e);
-    CHECK(x == NULL, "должно быть отброшено: %s", bad[i]);
+    CHECK(x == NULL, "must be rejected: %s", bad[i]);
     if (x)
       jfree(x);
   }
 }
 static void t_errors(void) {
-  puts("[2] ошибки входа --json");
+  puts("[2] --json input errors");
   int rc;
   struct {
     const char *in;
     const char *want;
   } cases[] = {
-      {"", "должен быть пустой ввод -> ошибка"},
-      {"[]", "корень"},
-      {"{\"h\":[1,2]}", "нет обязательного поля 'n'"},
-      {"{\"n\":0}", "'n' должно быть целым >= 1"},
+      {"", "empty input -> error"},
+      {"[]", "root"},
+      {"{\"h\":[1,2]}", "missing required field 'n'"},
+      {"{\"n\":0}", "'n' must be an integer >= 1"},
       {"{\"n\":3,\"h\":[1,2]}", "length"},
-      {"{\"n\":3,\"edges\":[[0,3,1]]}", "вне диапазона"},
-      {"{\"n\":3,\"edges\":[[0,1.5,1]]}", "не целые"},
+      {"{\"n\":3,\"edges\":[[0,3,1]]}", "index out of range"},
+      {"{\"n\":3,\"edges\":[[0,1.5,1]]}", "indices are not integers"},
       {"{\"n\":3,\"budget_ms\":0}", "budget_ms"},
       {"{\"n\":3,\"t_min\":2,\"t_max\":1}", "t_max > t_min"},
       {"{\"n\":3,\"t_min\":0,\"t_max\":5}", "t_min"},
@@ -2672,38 +2768,40 @@ static void t_errors(void) {
       {"{\"n\":3,\"top_k\":0}", "top_k"},
       {"{\"n\":3,\"algo\":\"qq\"}", "algo"},
       {"{\"n\":3,\"init\":[1,2,-1]}", "init"},
-      {"{\"n\":3,\"init\":\"+-\"}", "длина строки 'init'"},
-      {"{\"n\":3,\"init\":\"+-x\"}", "только '+' и '-'"},
-      {"{\"n\":\"5\"}", "'n' должно быть числом"},
+      {"{\"n\":3,\"init\":\"+-\"}", "'init' string length"},
+      {"{\"n\":3,\"init\":\"+-x\"}", "only '+' and '-'"},
+      {"{\"n\":\"5\"}", "'n' must be a number"},
       {"{\"n\":3,\"seed\":1.5}", "seed"},
-      {"{\"n\":3} extra", "после конца"},
+      {"{\"n\":3} extra", "data after the end"},
   };
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
     char *o = capture(cases[i].in, &rc);
-    CHECK(o && o[0] != '\0', "нет вывода на кейс %zu", i);
+    CHECK(o && o[0] != '\0', "no output for case %zu", i);
     JVal *v = o ? parse_ok(o) : NULL;
     if (!v) {
-      printf("  FAIL #%d: кейс %zu: вывод не JSON: %.80s\n", ++st_checks, i, o ? o : "(null)");
+      printf("  FAIL #%d: case %zu: output is not JSON: %.80s\n", ++st_checks, i, o ? o : "(null)");
       st_fails++;
     } else {
       JVal *ok = jget(v, "ok");
       if (cases[i].in[0] == 0) {
-        CHECK(rc == 1, "пустой ввод должен давать rc=1");
+        CHECK(rc == 1, "empty input must give rc=1");
       } else {
         CHECK(ok && ok->type == J_BOOL && ok->boolean == 0,
-              "ожидался ok:false на '%s', got: %.120s", cases[i].in, o);
+              "expected ok:false on '%s', got: %.120s", cases[i].in, o);
         JVal *er = jget(v, "error");
-        CHECK(er && er->type == J_STR && er->slen > 0, "нет строки error");
-        CHECK(rc == 1, "rc должен быть 1 (ошибка)");
+        CHECK(er && er->type == J_STR && er->slen > 0, "no error string");
+        CHECK(er && er->type == J_STR && utf8_ok(er->str), "case %zu: error is not valid UTF-8: %s",
+              i, er && er->str ? er->str : "");
+        CHECK(rc == 1, "rc must be 1 (error)");
       }
       jfree(v);
     }
     free(o);
   }
-  // валидная мини-задача должна пройти
+  // a valid mini-task must pass
   char *o = capture("{\"n\":2,\"h\":[0,0],\"edges\":[[0,1,-1]],\"budget_ms\":50,\"seed\":7}", &rc);
   JVal *v = o ? parse_ok(o) : NULL;
-  CHECK(rc == 0 && v != NULL, "минимальная корректная задача не решена: %.120s", o ? o : "(null)");
+  CHECK(rc == 0 && v != NULL, "the minimal valid task was not solved: %.120s", o ? o : "(null)");
   if (v) {
     JVal *ok = jget(v, "ok");
     CHECK(ok && ok->boolean == 1, "ok != true");
@@ -2712,8 +2810,7 @@ static void t_errors(void) {
   free(o);
 }
 static void t_e2e(void) {
-  puts("[3] end-to-end: инварианты выхода на задачах с точным эталоном");
-  int cases = 0;
+  puts("[3] end-to-end: output invariants on tasks with exact references");
   for (int z = 0; z < 6; z++) {
     int n = 14 + 2 * z;
     Graph *g = random_spin_glass(n, 10, 0xBEEF00u + (unsigned)z);
@@ -2727,24 +2824,24 @@ static void t_e2e(void) {
     int rc;
     char *o = capture(in, &rc);
     JVal *out = o ? parse_ok(o) : NULL, *inv = parse_ok(in);
-    CHECK(rc == 0 && out != NULL, "кейс %d: прогон/вывод некорректны: %.100s", z, o ? o : "(null)");
+    CHECK(rc == 0 && out != NULL, "case %d: run/output invalid: %.100s", z, o ? o : "(null)");
     if (out && inv) {
       JVal *ok = jget(out, "ok");
-      CHECK(ok && ok->boolean == 1, "кейс %d: ok!=true", z);
+      CHECK(ok && ok->boolean == 1, "case %d: ok!=true", z);
       JVal *be = jget(out, "best_energy");
       JVal *bs = jget(out, "best_solution");
-      CHECK(be && be->type == J_NUM && isfinite(be->num), "кейс %d: best_energy не число", z);
+      CHECK(be && be->type == J_NUM && isfinite(be->num), "case %d: best_energy is not a number", z);
       signed char *s = malloc((size_t)n);
       CHECK(bs != NULL && sol_of(out, "best_solution", n, s),
-            "кейс %d: best_solution не читается/длина", z);
+            "case %d: best_solution unreadable/wrong length", z);
       int okk = 1;
       for (int i = 0; i < n; i++)
         if (s[i] != 1 && s[i] != -1)
           okk = 0;
-      CHECK(okk, "кейс %d: best_solution содержит не ±1", z);
+      CHECK(okk, "case %d: best_solution contains non ±1", z);
       double ev = 0;
       int eok = 1;
-      // независимый пересчёт из входного DOM (double, не float CSR)
+      // independent recompute from the input DOM (double, not float CSR)
       {
         JVal *jh = jget(inv, "h");
         for (int i = 0; i < n; i++)
@@ -2758,85 +2855,85 @@ static void t_e2e(void) {
         eok = (ev == ev);
       }
       CHECK(eok && fabs(ev - be->num) <= 1e-4 * (1 + fabs(ev)),
-            "кейс %d: best_energy=%.6f != пересчёт %.6f", z, be->num, ev);
+            "case %d: best_energy=%.6f != recompute %.6f", z, be->num, ev);
       CHECK(be->num >= e0 - 1e-6 * fabs(e0) - 1e-9,
-            "кейс %d: энергия НИЖЕ точного минимума (%.6f < %.6f) — баг знака/учёта", z, be->num,
+            "case %d: energy BELOW the exact minimum (%.6f < %.6f) — sign/accounting bug", z, be->num,
             e0);
-      // топ-k: уникальность, монотонность, <= top_k
+      // top-k: uniqueness, monotonicity, <= top_k
       JVal *sols = jget(out, "solutions");
       CHECK(sols && sols->type == J_ARR && sols->nitem >= 1 && sols->nitem <= 5,
-            "кейс %d: solutions.len=%zu (1..5)", z, sols ? sols->nitem : 0);
+            "case %d: solutions.len=%zu (must be 1..5)", z, sols ? sols->nitem : 0);
       double prev = -1e300;
       int uniq = 1;
       signed char **cfg = malloc(sizeof(signed char *) * (sols ? sols->nitem : 1));
       for (size_t i = 0; sols && i < sols->nitem; i++) {
         JVal *it = sols->item[i];
         JVal *E = jget(it, "energy");
-        CHECK(E && E->type == J_NUM, "кейс %d: solutions[%zu].energy", z, i);
+        CHECK(E && E->type == J_NUM, "case %d: solutions[%zu].energy", z, i);
         if (E) {
-          CHECK(E->num >= prev - 1e-12, "кейс %d: решения не по возрастанию энергии", z);
+          CHECK(E->num >= prev - 1e-12, "case %d: solutions are not ordered by ascending energy", z);
           prev = E->num;
           CHECK(E->num >= e0 - 1e-6 * fabs(e0) - 1e-9,
-                "кейс %d: solutions[%zu] ниже точного минимума", z, i);
+                "case %d: solutions[%zu] below the exact minimum", z, i);
         }
         cfg[i] = malloc((size_t)n);
         int got = sol_of(it, "solution", n, cfg[i]);
-        CHECK(got, "кейс %d: solutions[%zu].solution не читается", z, i);
+        CHECK(got, "case %d: solutions[%zu].solution is unreadable", z, i);
         JVal *R = jget(it, "rank");
-        CHECK(R && R->type == J_NUM && R->num == (double)(i + 1), "кейс %d: rank", z);
+        CHECK(R && R->type == J_NUM && R->num == (double)(i + 1), "case %d: rank", z);
         JVal *D = jget(it, "distance_to_best");
-        CHECK(D && D->type == J_NUM && D->num >= 0 && D->num <= n, "кейс %d: distance_to_best", z);
+        CHECK(D && D->type == J_NUM && D->num >= 0 && D->num <= n, "case %d: distance_to_best", z);
         if (i)
           for (size_t q = 0; q < i; q++)
             if (!memcmp(cfg[q], cfg[i], (size_t)n)) {
               uniq = 0;
             }
       }
-      CHECK(uniq, "кейс %d: в solutions есть дубликаты конфигураций", z);
+      CHECK(uniq, "case %d: solutions contain duplicate configurations", z);
       for (size_t i = 0; sols && i < sols->nitem; i++)
         free(cfg[i]);
       free(cfg);
-      // greedy: базовая линия не хуже найденного быть не может (best <= greedy)
+      // greedy: the baseline cannot beat what was found (best <= greedy)
       JVal *ge = jget(out, "greedy_energy");
-      CHECK(ge && ge->type == J_NUM, "кейс %d: нет greedy_energy", z);
+      CHECK(ge && ge->type == J_NUM, "case %d: no greedy_energy", z);
       if (ge)
         CHECK(be->num <= ge->num + 1e-9,
-              "кейс %d: best(%.6f) хуже greedy(%.6f) — warm start не работает", z, be->num,
+              "case %d: best(%.6f) is worse than greedy(%.6f) — the warm start is broken", z, be->num,
               ge->num);
-      // диагностика
+      // diagnostics
       JVal *fps = jget(out, "flips_per_sec");
-      CHECK(fps && fps->type == J_NUM && fps->num > 0, "кейс %d: flips_per_sec", z);
+      CHECK(fps && fps->type == J_NUM && fps->num > 0, "case %d: flips_per_sec", z);
       JVal *fl = jget(out, "flips_total");
-      CHECK(fl && fl->type == J_NUM && fl->num > 0, "кейс %d: flips_total", z);
+      CHECK(fl && fl->type == J_NUM && fl->num > 0, "case %d: flips_total", z);
       JVal *sa = jget(out, "swap_acceptance");
       CHECK(sa && sa->type == J_ARR && sa->nitem == 7,
-            "кейс %d: swap_acceptance.len=%zu != replicas-1", z, sa ? sa->nitem : 0);
+            "case %d: swap_acceptance.len=%zu != replicas-1", z, sa ? sa->nitem : 0);
       for (size_t i = 0; sa && i < sa->nitem; i++) {
         CHECK(sa->item[i]->type == J_NUM && sa->item[i]->num >= 0 && sa->item[i]->num <= 1,
-              "кейс %d: swap_acceptance[%zu] вне [0,1]", z, i);
+              "case %d: swap_acceptance[%zu] is outside [0,1]", z, i);
       }
       JVal *T = jget(out, "temperatures");
-      CHECK(T && jget(T, "source"), "кейс %d: нет temperatures", z);
+      CHECK(T && jget(T, "source"), "case %d: no temperatures", z);
       if (T) {
         JVal *src = jget(T, "source");
         CHECK(src && src->type == J_STR && !strcmp(src->str, "auto"),
-              "кейс %d: температуры должны быть auto (не заданы)", z);
+              "case %d: temperatures must be auto (not provided)", z);
         JVal *mn = jget(T, "t_min"), *mx = jget(T, "t_max"), *lad = jget(T, "ladder");
-        CHECK(mn && mx && mn->num > 0 && mx->num > mn->num, "кейс %d: авто-лестница некорректна",
+        CHECK(mn && mx && mn->num > 0 && mx->num > mn->num, "case %d: the auto ladder is wrong",
               z);
         JVal *gs = jget(out, "graph_stats");
         JVal *lf = gs ? jget(gs, "local_field_mean") : NULL;
-        CHECK(lad && lad->type == J_ARR && lad->nitem == 8, "кейс %d: ladder.len", z);
+        CHECK(lad && lad->type == J_ARR && lad->nitem == 8, "case %d: ladder.len", z);
         if (lf && mn && mx) {
           double ratio = mx->num / lf->num;
           CHECK(ratio > 0.2 && ratio < 3.0,
-                "кейс %d: t_max/|S| = %.3f вне разумного (автоподбор рассогласован)", z, ratio);
+                "case %d: t_max/|S| = %.3f is out of a reasonable range (auto-selection desynced)", z, ratio);
           double rm = mn->num / lf->num;
-          CHECK(rm > 0.001 && rm < 0.5, "кейс %d: t_min/|S| = %.4f вне разумного", z, rm);
+          CHECK(rm > 0.001 && rm < 0.5, "case %d: t_min/|S| = %.4f is out of a reasonable range", z, rm);
         }
       }
       JVal *rt = jget(out, "runtime_ms");
-      CHECK(rt && rt->type == J_NUM && rt->num >= 0 && rt->num < 2000, "кейс %d: runtime_ms=%g", z,
+      CHECK(rt && rt->type == J_NUM && rt->num >= 0 && rt->num < 2000, "case %d: runtime_ms=%g", z,
             rt ? rt->num : -1);
       free(s);
     }
@@ -2846,23 +2943,22 @@ static void t_e2e(void) {
     free(o);
     free(se);
     free_graph(g);
-    cases++;
   }
 }
 static void t_params(void) {
-  puts("[4] параметры: top_k, явные температуры, replicas=1/sa, rounds-детерминизм, большой n");
+  puts("[4] parameters: top_k, explicit temperatures, replicas=1/sa, rounds determinism, large n");
   int rc;
-  // явные температуры => source=input и точное эхо
+  // explicit temperatures => source=input and an exact echo
   char *o = capture("{\"n\":16,\"edges\":[[0,1,-1],[1,2,1]],\"h\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]"
                     ",\"t_min\":0.11,\"t_max\":4.25,\"budget_ms\":80,\"seed\":3}",
                     &rc);
   JVal *v = parse_ok(o);
-  CHECK(v != NULL, "прогон с явными t не удался: %.100s", o ? o : "");
+  CHECK(v != NULL, "the run with explicit t failed: %.100s", o ? o : "");
   if (v) {
     JVal *T = jget(v, "temperatures");
-    CHECK(T && !strcmp(jget(T, "source")->str, "input"), "source должен быть input");
-    CHECK(fabs(jget(T, "t_min")->num - 0.11) < 1e-9, "t_min не эхом %g", jget(T, "t_min")->num);
-    CHECK(fabs(jget(T, "t_max")->num - 4.25) < 1e-9, "t_max не эхом");
+    CHECK(T && !strcmp(jget(T, "source")->str, "input"), "source must be input");
+    CHECK(fabs(jget(T, "t_min")->num - 0.11) < 1e-9, "t_min is not the echo %g", jget(T, "t_min")->num);
+    CHECK(fabs(jget(T, "t_max")->num - 4.25) < 1e-9, "t_max is not the echo");
     jfree(v);
   }
   free(o);
@@ -2872,28 +2968,28 @@ static void t_params(void) {
               "\"budget_ms\":60,\"seed\":5}",
               &rc);
   v = parse_ok(o);
-  CHECK(v != NULL, "top_k=1 прогон");
+  CHECK(v != NULL, "top_k=1 run");
   if (v) {
     JVal *s = jget(v, "solutions");
-    CHECK(s && s->nitem == 1, "top_k=1 -> решений %zu", (size_t)(s ? s->nitem : 0));
+    CHECK(s && s->nitem == 1, "top_k=1 -> %zu solutions", (size_t)(s ? s->nitem : 0));
     jfree(v);
   }
   free(o);
-  // replicas=1 => sa, swap_acceptance пустой
+  // replicas=1 => sa, swap_acceptance empty
   o = capture("{\"n\":12,\"h\":[0,0,0,0,0,0,0,0,0,0,0,0],\"edges\":[[0,1,-1],[1,2,1],[2,3,-1],[3,4,"
               "1]],\"replicas\":1,\"budget_ms\":60,\"seed\":9}",
               &rc);
   v = parse_ok(o);
-  CHECK(v != NULL, "replicas=1 прогон");
+  CHECK(v != NULL, "replicas=1 run");
   if (v) {
     JVal *a = jget(v, "algo");
-    CHECK(a && !strcmp(a->str, "sa"), "replicas=1 должен включить algo=sa");
+    CHECK(a && !strcmp(a->str, "sa"), "replicas=1 must switch on algo=sa");
     JVal *s = jget(v, "swap_acceptance");
-    CHECK(s && s->type == J_ARR && s->nitem == 0, "для sa swap_acceptance должен быть пустым");
+    CHECK(s && s->type == J_ARR && s->nitem == 0, "swap_acceptance must be empty for sa");
     jfree(v);
   }
   free(o);
-  // детерминизм: rounds>0 -> идентичный вывод два раза подряд
+  // determinism: rounds>0 -> identical output twice in a row
   const char *det =
       "{\"n\":18,\"edges\":[[0,1,-1.2],[1,2,0.7],[2,3,-0.4],[3,4,1.1],[4,5,-0.9],[5,6,0.3],[6,7,-1."
       "5],[7,8,0.8],[8,9,-0.6],[9,10,1.3],[10,11,-0.2],[11,12,0.9],[12,13,-1.1],[13,14,0.5],[14,15,"
@@ -2903,28 +2999,28 @@ static void t_params(void) {
   char *o1 = capture(det, &rc);
   char *o2 = capture(det, &rc);
   JVal *v1 = parse_ok(o1), *v2 = parse_ok(o2);
-  CHECK(v1 && v2, "детерминированный прогон не разобрался");
+  CHECK(v1 && v2, "the deterministic run failed to parse");
   if (v1 && v2) {
     JVal *e1 = jget(v1, "best_energy"), *e2 = jget(v2, "best_energy");
-    CHECK(e1 && e2 && e1->num == e2->num, "rounds+seed: энергии различаются %g vs %g",
+    CHECK(e1 && e2 && e1->num == e2->num, "rounds+seed: the energies differ %g vs %g",
           e1 ? e1->num : 0, e2 ? e2->num : 0);
     JVal *d1 = jget(v1, "deterministic");
     CHECK(d1 && d1->type == J_BOOL && d1->boolean == 1,
-          "deterministic должен быть true при rounds>0");
-    // и решения совпадают побайтно
+          "deterministic must be true when rounds>0");
+    // and the solutions match byte-for-byte
     JVal *s1 = jget(v1, "solutions"), *s2 = jget(v2, "solutions");
-    CHECK(s1 && s2 && s1->nitem == s2->nitem, "число решений различается между запусками");
+    CHECK(s1 && s2 && s1->nitem == s2->nitem, "the solution count differs between runs");
   }
   jfree(v1);
   jfree(v2);
   free(o1);
   free(o2);
-  // неизвестный ключ -> warning
+  // unknown key -> warning
   o = capture("{\"n\":6,\"h\":[0,0,0,0,0,0],\"edges\":[[0,1,-1]],\"budgetms\":100,\"budgt_ms\":100,"
               "\"budget_ms\":40}",
               &rc);
   v = parse_ok(o);
-  CHECK(v != NULL, "неизвестные ключи не должны ломать прогон");
+  CHECK(v != NULL, "unknown keys must not break the run");
   if (v) {
     JVal *w = jget(v, "warnings");
     int found = 0;
@@ -2932,23 +3028,23 @@ static void t_params(void) {
       for (size_t i = 0; i < w->nitem; i++)
         if (strstr(w->item[i]->str, "budgetms"))
           found = 1;
-    CHECK(found, "нет warning про неизвестный ключ 'budgetms'");
+    CHECK(found, "no warning about the unknown key 'budgetms'");
     jfree(v);
   }
   free(o);
-  // большой n -> компактный формат строки + пересчёт энергии из строки
+  // large n -> compact string format + energy recomputed from the string
   {
     int n = 400;
     Graph *g = random_spin_glass(n, 6, 0xABCDu);
     char *in = graph_to_json(n, g, ",\"budget_ms\":300,\"seed\":17}");
     char *oc = capture(in, &rc);
     JVal *v3 = parse_ok(oc);
-    CHECK(v3 != NULL, "n=400 прогон не удался: %.120s", oc ? oc : "");
+    CHECK(v3 != NULL, "the n=400 run failed: %.120s", oc ? oc : "");
     if (v3) {
       JVal *fmt = jget(v3, "solution_format");
-      CHECK(fmt && !strcmp(fmt->str, "string"), "ожидался string-формат при n=400");
+      CHECK(fmt && !strcmp(fmt->str, "string"), "expected the string format for n=400");
       signed char *s = malloc((size_t)n);
-      CHECK(sol_of(v3, "best_solution", n, s), "строка-решение не декодируется");
+      CHECK(sol_of(v3, "best_solution", n, s), "the solution string does not decode");
       JVal *be = jget(v3, "best_energy");
       int eok = 1;
       double ev = energy_from_input(parse_ok(in), s, n, &eok);
@@ -2961,96 +3057,96 @@ static void t_params(void) {
     free(oc);
     free_graph(g);
   }
-  // want_solutions=true при большом n -> массив
+  // want_solutions=true with large n -> array
   {
     int n = 300;
     Graph *g = random_spin_glass(n, 5, 0x99u);
     char *in = graph_to_json(n, g, ",\"budget_ms\":120,\"seed\":3,\"want_solutions\":true}");
     char *oc = capture(in, &rc);
     JVal *v4 = parse_ok(oc);
-    CHECK(v4 != NULL, "want_solutions прогон");
+    CHECK(v4 != NULL, "want_solutions run");
     if (v4) {
       JVal *f = jget(v4, "solution_format");
-      CHECK(f && !strcmp(f->str, "array"), "want_solutions=true должен дать array");
+      CHECK(f && !strcmp(f->str, "array"), "want_solutions=true must give array");
       jfree(v4);
     }
     free(oc);
     free(in);
     free_graph(g);
   }
-  // rёбра со спецслучаями: self-loop, вне диапазона, кратные, без веса
+  // edges with special cases: self-loop, out of range, duplicates, missing weight
   o = capture("{\"n\":4,\"h\":[1,-1,0,0],\"edges\":[[0,0,5],[0,1,-1],[1,2,1],[2,3,2],[0,1,-1]],"
               "\"budget_ms\":50,\"seed\":1}",
               &rc);
   v = parse_ok(o);
-  CHECK(v != NULL, "спецслучаи рёбер");
+  CHECK(v != NULL, "edge special cases");
   if (v) {
     JVal *ok = jget(v, "ok");
-    CHECK(ok && ok->boolean == 1, "ok должен быть true (это warnings, не ошибка)");
+    CHECK(ok && ok->boolean == 1, "ok must be true (these are warnings, not an error)");
     JVal *eu = jget(v, "edges_used");
     CHECK(eu && eu->num == 4,
-          "edges_used=%g, ожидалось 4 (self-loop не засчитан, дубль — засчитан)",
+          "edges_used=%g, expected 4 (self-loop not counted, duplicate counted)",
           eu ? eu->num : -1);
     JVal *w = jget(v, "warnings");
-    CHECK(w && w->nitem >= 2, "ожидалось >=2 warning (self-loop + параллельное), %zu",
+    CHECK(w && w->nitem >= 2, "expected >=2 warnings (self-loop + parallel), got %zu",
           (size_t)(w ? w->nitem : 0));
-    // перебор вручную: A(s0,s1)=s0-s1-2*s0*s1, B=min(s1*s2+2*s2*s3)=-3; min A=-2 => E*=-5
+    // brute force by hand: A(s0,s1)=s0-s1-2*s0*s1, B=min(s1*s2+2*s2*s3)=-3; min A=-2 => E*=-5
     JVal *be = jget(v, "best_energy");
-    CHECK(be && fabs(be->num + 5.0) < 1e-9, "best_energy=%.4f != ручной оптимум -5",
+    CHECK(be && fabs(be->num + 5.0) < 1e-9, "best_energy=%.4f != the hand-computed optimum -5",
           be ? be->num : 0);
     jfree(v);
   }
   free(o);
-  // индекс вершины вне диапазона -> ошибка, а не молчаливый пропуск (иначе решаем не ту задачу)
+  // an out-of-range vertex index -> an error, not a silent skip (otherwise we solve a different task)
   o = capture("{\"n\":3,\"edges\":[[0,1,1],[1,3,1]],\"budget_ms\":50,\"seed\":1}", &rc);
-  CHECK(rc == 1, "вне-диапазона: rc=%d, ожидалось 1", rc);
+  CHECK(rc == 1, "out-of-range: rc=%d, expected 1", rc);
   v = parse_ok(o);
-  CHECK(v != NULL, "вне-диапазона: вывод не JSON");
+  CHECK(v != NULL, "out-of-range: the output is not JSON");
   if (v) {
     JVal *ok = jget(v, "ok");
-    CHECK(ok && ok->type == J_BOOL && ok->boolean == 0, "вне-диапазона: ok должен быть false");
+    CHECK(ok && ok->type == J_BOOL && ok->boolean == 0, "out-of-range: ok must be false");
     JVal *er = jget(v, "error");
-    CHECK(er && er->type == J_STR && er->slen > 0, "вне-диапазона: нет error");
-    CHECK(er && strstr(er->str, "1-based"), "вне-диапазона: подсказка про 1-based потерялась: %s",
+    CHECK(er && er->type == J_STR && er->slen > 0, "out-of-range: no error");
+    CHECK(er && strstr(er->str, "1-based"), "out-of-range: the 1-based hint was lost: %s",
           er ? er->str : "?");
     jfree(v);
   }
   free(o);
-  // warm_greedy=false: best может быть хуже greedy, greedy всё равно считается
+  // warm_greedy=false: best may be worse than greedy; greedy is still computed
   o = capture(
       "{\"n\":10,\"h\":[0.3,-0.2,0.1,0.4,-0.5,0.2,-0.3,0.15,-0.1,0.25],\"edges\":[[0,1,-1],[2,3,1],"
       "[4,5,-2],[6,7,1],[8,9,-1]],\"warm_greedy\":false,\"budget_ms\":60,\"seed\":2}",
       &rc);
   v = parse_ok(o);
-  CHECK(v != NULL, "warm_greedy=false прогон");
+  CHECK(v != NULL, "warm_greedy=false run");
   if (v) {
     JVal *ge = jget(v, "greedy_energy");
-    CHECK(ge && ge->type == J_NULL, "при warm_greedy=false greedy_energy должен быть null");
+    CHECK(ge && ge->type == J_NULL, "greedy_energy must be null when warm_greedy=false");
     JVal *ok = jget(v, "ok");
-    CHECK(ok && ok->boolean == 1, "ok=false при warm_greedy=false");
+    CHECK(ok && ok->boolean == 1, "ok=false with warm_greedy=false");
     jfree(v);
   }
   free(o);
-  // init-подсказка: решение не хуже подсказки (топ-k включает init как кандидата)
+  // init hint: the solution is no worse than the hint (top-k keeps init as a candidate)
   o = capture("{\"n\":6,\"h\":[0,0,0,0,0,0],\"edges\":[[0,1,1],[1,2,1],[2,3,1],[3,4,1],[4,5,1],[5,"
               "0,1]],\"init\":[1,-1,1,-1,1,-1],\"budget_ms\":60,\"seed\":11}",
               &rc);
   v = parse_ok(o);
-  CHECK(v != NULL, "init прогон");
+  CHECK(v != NULL, "init run");
   if (v) {
     JVal *be = jget(v, "best_energy");
-    // антиферромигнетик на 6-цикле: init — точный оптимум E=-6
-    CHECK(be && fabs(be->num - (-6.0)) < 1e-9, "init-оптимум не удержан: %g", be ? be->num : 0);
+    // antiferromagnet on a 6-cycle: init is the exact optimum E=-6
+    CHECK(be && fabs(be->num - (-6.0)) < 1e-9, "the init optimum was not kept: %g", be ? be->num : 0);
     jfree(v);
   }
   free(o);
 }
 /* ======================================================================================
-   MCP stdio-сервер: qbsolve --mcp
-   JSON-RPC 2.0, фрейминг — одна строка JSON на сообщение (спецификация MCP stdio).
-   Внешних библиотек нет: тот же парсер/генератор, что и в --json.
-   Goose подключает это как расширение:  type: stdio, cmd: <путь>/qbsolve, args: ["--mcp"]
-   Инструменты: qb_solve (решить Ising/QUBO), qb_schema (схема вход/выход).
+   MCP stdio server: qbsolve --mcp
+   JSON-RPC 2.0, framing — one JSON line per message (MCP stdio spec).
+   No external libraries: the same parser/generator as in --json.
+   Goose attaches it as an extension:  type: stdio, cmd: <path>/qbsolve, args: ["--mcp"]
+   Tools: qb_solve (solve an Ising/QUBO), qb_schema (input/output schema).
    ====================================================================================== */
 static const char QB_TOOL_INPUT_SCHEMA[] =
     "{\"type\":\"object\",\"properties\":{"
@@ -3113,7 +3209,7 @@ static const char QB_SERVER_INSTRUCTIONS[] =
     "the bound can be "
     "re-verified outside the solver without trusting it.";
 
-// сериализация id запроса (число/строка/true/false) без потерь типа
+// serialize the request id (number/string/true/false) without losing its type
 static void write_id(FILE *o, JVal *v) {
   if (!v) {
     fputs("null", o);
@@ -3154,7 +3250,7 @@ static void rpc_err(FILE *o, JVal *id, int code, const char *fmt, ...) {
   fputs("}}\n", o);
   fflush(o);
 }
-// текст => JSON-строка content[]
+// text => a JSON string for content[]
 static void rpc_text(FILE *o, JVal *id, const char *text, int iserr) {
   fputs("{\"jsonrpc\":\"2.0\",\"id\":", o);
   write_id(o, id);
@@ -3227,7 +3323,7 @@ static void mcp_tools_list(FILE *o, JVal *id) {
   fflush(o);
 }
 int mcp_server(void) {
-  fprintf(stderr, "# qbsolve " QB_VERSION ": MCP stdio-сервер работает (qb_solve, qb_schema)\n");
+  fprintf(stderr, "# qbsolve " QB_VERSION ": MCP stdio server running (qb_solve, qb_schema)\n");
   char *line = NULL;
   size_t cap = 0;
   ssize_t got;
@@ -3240,17 +3336,17 @@ int mcp_server(void) {
     const char *em = NULL;
     JVal *req = jparse(line, (size_t)got, &ep, &em);
     if (!req) {
-      rpc_err(stdout, NULL, -32700, "parse error: некорректный JSON-RPC кадр");
+      rpc_err(stdout, NULL, -32700, "parse error: malformed JSON-RPC frame");
       continue;
     }
     if (req->type == J_ARR) {
       jfree(req);
-      rpc_err(stdout, NULL, -32600, "пакетные (batch) запросы не поддерживаются");
+      rpc_err(stdout, NULL, -32600, "batch requests are not supported");
       continue;
     }
     if (req->type != J_OBJ) {
       jfree(req);
-      rpc_err(stdout, NULL, -32600, "ожидался объект JSON-RPC");
+      rpc_err(stdout, NULL, -32600, "a JSON-RPC object was expected");
       continue;
     }
     JVal *id = jget(req, "id");
@@ -3287,11 +3383,11 @@ int mcp_server(void) {
       JVal *nm = params ? jget(params, "name") : NULL;
       JVal *args = params ? jget(params, "arguments") : NULL;
       if (!nm || nm->type != J_STR)
-        rpc_err(stdout, id, -32602, "tools/call: params.name (строка) обязателен");
+        rpc_err(stdout, id, -32602, "tools/call: params.name (string) is required");
       else if (!strcmp(nm->str, "qb_solve")) {
         if (!args || args->type != J_OBJ)
           rpc_err(stdout, id, -32602,
-                  "qb_solve: params.arguments должен быть объектом задачи (n, h, edges, ...)");
+                  "qb_solve: params.arguments must be a task object (n, h, edges, ...)");
         else {
           int rc;
           char *txt = capture_dom(args, &rc);
@@ -3303,7 +3399,7 @@ int mcp_server(void) {
         rpc_text(stdout, id, txt, 0);
         free(txt);
       } else {
-        rpc_err(stdout, id, -32602, "неизвестный инструмент: %s", nm->str);
+        rpc_err(stdout, id, -32602, "unknown tool: %s", nm->str);
       }
     } else if (!strcmp(method, "resources/list")) {
       rpc_ok(stdout, id, "{\"resources\":[]}");
@@ -3312,19 +3408,19 @@ int mcp_server(void) {
     } else if (!strcmp(method, "prompts/list")) {
       rpc_ok(stdout, id, "{\"prompts\":[]}");
     } else if (notif) {
-      /* уведомление без id — ответа не полагается */
+      /* a notification without an id — no reply is due */
     } else {
-      rpc_err(stdout, id, -32601, "метод не поддерживается: %s", method);
+      rpc_err(stdout, id, -32601, "method not supported: %s", method);
     }
     jfree(req);
   }
   free(line);
-  fprintf(stderr, "# qbsolve: stdin закрыт, MCP-сервер завершается\n");
+  fprintf(stderr, "# qbsolve: stdin closed, the MCP server is exiting\n");
   return 0;
 }
 
 static void t_gen(void) {
-  puts("[6] gen: доказанные оптимумы (partition / bipartite) и отказы генератора");
+  puts("[6] gen: provable optima (partition / bipartite) and generator failures");
   {
     int rc = 0;
     char *o = capture("{\"n\":60,\"gen\":{\"kind\":\"partition\",\"maxval\":64},\"budget_ms\":400,"
@@ -3334,7 +3430,7 @@ static void t_gen(void) {
     CHECK(rc == 0 && v, "gen partition: rc=%d err=%.120s", rc, o ? o : "(null)");
     if (v) {
       JVal *c = jget(v, "certificate");
-      CHECK(c && c->type == J_OBJ, "gen partition: нет certificate");
+      CHECK(c && c->type == J_OBJ, "gen partition: no certificate");
       if (c) {
         JVal *po = jget(c, "provable_optimum"), *at = jget(c, "attained"),
              *rd = jget(c, "residual_delta"), *wa2 = jget(c, "weights_a");
@@ -3344,9 +3440,9 @@ static void t_gen(void) {
               "gen partition: attained=false, best=%.10g optimum=%.10g", be ? be->num : 0,
               po ? po->num : 0);
         CHECK(be && po && fabs(be->num - po->num) <= 1e-6 + fabs(po->num) * 1e-9,
-              "gen partition: best %.10g != доказанный оптимум %.10g", be ? be->num : 0,
+              "gen partition: best %.10g != the provable optimum %.10g", be ? be->num : 0,
               po ? po->num : 0);
-        CHECK(rd && fabs(rd->num) <= 1e-9, "gen partition: residual_delta=%g, должно быть 0",
+        CHECK(rd && fabs(rd->num) <= 1e-9, "gen partition: residual_delta=%g, must be 0",
               rd ? rd->num : -1);
         CHECK(ie && ie->num <= 1e-6, "gen partition: identity_abs_err=%g",
               (double)(ie ? ie->num : -1));
@@ -3360,10 +3456,10 @@ static void t_gen(void) {
             ds += av * sv;
             s2 += av * av;
           }
-          CHECK(!bad, "gen partition: best_solution содержит не ±1");
+          CHECK(!bad, "gen partition: best_solution contains non ±1");
           double E = ds * ds - s2;
           CHECK(be && fabs(E - be->num) <= 1e-6 + fabs(E) * 1e-9,
-                "gen partition: внешний пересчёт E=%.10g != best_energy=%.10g", E,
+                "gen partition: the external recompute E=%.10g != best_energy=%.10g", E,
                 be ? be->num : 0);
           CHECK(sa2 && po && fabs(s2 + po->num) <= 1e-6 && fabs(sa2->num - s2) <= 1e-6,
                 "gen partition: sum a_i^2=%.10g != sum_a2=%.10g/-optimum", s2, sa2 ? sa2->num : 0);
@@ -3375,10 +3471,10 @@ static void t_gen(void) {
             if (t > mx)
               mx = t;
           }
-          CHECK(mn >= 1 && mx <= 64, "gen partition: числа вне [1,64]: %lld..%lld", mn, mx);
-          CHECK(mn < mx, "gen partition: все числа одинаковы (%lld)", mn);
+          CHECK(mn >= 1 && mx <= 64, "gen partition: numbers outside [1,64]: %lld..%lld", mn, mx);
+          CHECK(mn < mx, "gen partition: all numbers are equal (%lld)", mn);
         } else
-          CHECK(0, "gen partition: weights_a/best_solution не читаются как массивы длиной n");
+          CHECK(0, "gen partition: weights_a/best_solution do not read as arrays of length n");
       }
       jfree(v);
     }
@@ -3393,19 +3489,19 @@ static void t_gen(void) {
     CHECK(rc == 0 && v, "gen bipartite: rc=%d err=%.120s", rc, o ? o : "(null)");
     if (v) {
       JVal *c = jget(v, "certificate");
-      CHECK(c && c->type == J_OBJ, "gen bipartite: нет certificate");
+      CHECK(c && c->type == J_OBJ, "gen bipartite: no certificate");
       if (c) {
         JVal *po = jget(c, "provable_optimum"), *be = jget(v, "best_energy"),
              *uw = jget(c, "uncut_weight_abs"), *sw = jget(v, "swap_acceptance");
         CHECK(be && po && be->num >= po->num - 1e-6,
-              "gen bipartite: best_energy %.10g НИЖЕ доказанной границы %.10g", be ? be->num : 0,
+              "gen bipartite: best_energy %.10g is BELOW the proven bound %.10g", be ? be->num : 0,
               po ? po->num : 0);
         JVal *sides = jget(c, "sides"), *es = jget(c, "edges"), *etw = jget(c, "edges_total_abs_w"),
              *ue2 = jget(c, "uncut_edges");
         CHECK(sides && sides->type == J_STR && sides->slen == 200,
-              "gen bipartite: sides длиной n (slen=%zu)", (size_t)(sides ? sides->slen : 0));
+              "gen bipartite: sides of length n (slen=%zu)", (size_t)(sides ? sides->slen : 0));
         CHECK(es && es->type == J_ARR && es->nitem == 600,
-              "gen bipartite: эхо рёбер %zu (ожидалось 600)", (size_t)(es ? es->nitem : 0));
+              "gen bipartite: echoed edges %zu (expected 600)", (size_t)(es ? es->nitem : 0));
         if (sides && es && es->type == J_ARR) {
           double sum = 0;
           int bad = 0;
@@ -3421,31 +3517,31 @@ static void t_gen(void) {
               bad = 1;
             sum += w;
           }
-          CHECK(!bad, "gen bipartite: ребро внутри доли / знак J / индексы не по долям");
+          CHECK(!bad, "gen bipartite: an intra-side edge / J sign / indices not across the sides");
           CHECK(etw && fabs(sum - etw->num) <= 1e-6,
                 "gen bipartite: sum|w|=%.10g != edges_total_abs_w=%.10g", sum, etw ? etw->num : 0);
           CHECK(po && etw && fabs(po->num + etw->num) <= 1e-6,
                 "gen bipartite: optimum %.10g != -sum|w|", po ? po->num : 0);
           if (be && etw && uw)
             CHECK(fabs((-etw->num + 2.0 * uw->num) - be->num) <= 1e-6 + fabs(be->num) * 1e-9,
-                  "gen bipartite: тождество E = -sum|w| + 2*uncut нарушено (%.10g vs %.10g)",
+                  "gen bipartite: the identity E = -sum|w| + 2*uncut is violated (%.10g vs %.10g)",
                   -etw->num + 2.0 * uw->num, be->num);
-          CHECK(uw && ue2, "gen bipartite: нет uncut_*");
+          CHECK(uw && ue2, "gen bipartite: no uncut_*");
           CHECK(uw && fabs(uw->num) <= 1e-9,
-                "gen bipartite: неразрезанных рёбер %.10g — доказанный оптимум не взят",
+                "gen bipartite: uncut edges %.10g — the provable optimum was not attained",
                 (double)(uw ? uw->num : -1));
         }
         CHECK(sw && sw->type == J_ARR && sw->nitem == 9,
-              "gen bipartite: swap_acceptance длиной replicas-1");
+              "gen bipartite: swap_acceptance of length replicas-1");
         JVal *ge = jget(v, "greedy_energy");
-        CHECK(ge && ge->type == J_NUM, "gen bipartite: нет greedy_energy");
+        CHECK(ge && ge->type == J_NUM, "gen bipartite: no greedy_energy");
       }
       jfree(v);
     }
     free(o);
   }
-  /* регрессия: у LCG младшие биты короткопериодны, st%100 давал только чётные остатки,
-     поэтому генератор физически не мог выдать больше (L/2)*(R/2)=2500 пар из 10000. */
+  /* regression: the low bits of the LCG are short-period, st%100 produced only even remainders,
+     so the generator physically could not emit more than (L/2)*(R/2)=2500 pairs out of 10000. */
   {
     int rc = 0;
     char *o = capture(
@@ -3456,7 +3552,7 @@ static void t_gen(void) {
       JVal *eu = jget(v, "edges_used"), *c = jget(v, "certificate"),
            *es = c ? jget(c, "edges") : NULL;
       CHECK(eu && es && es->type == J_ARR && eu->num == 3000.0 && (double)es->nitem == 3000.0,
-            "gen bipartite m=3000: рёбер %d (ожидалось ровно 3000 — проверь перемешивание в NXT)",
+            "gen bipartite m=3000: edges %d (expected exactly 3000 — check the shuffle in NXT)",
             (int)(eu ? eu->num : -1));
       if (es && es->type == J_ARR) {
         int bu[100] = {0}, bv[100] = {0}, bad = 0;
@@ -3478,7 +3574,7 @@ static void t_gen(void) {
           nv += bv[i] > 0;
         }
         CHECK(!bad && nu == 100 && nv == 100,
-              "gen bipartite: покрыто вершин доли %d/%d (должно быть 100/100, знак J>0)", nu, nv);
+              "gen bipartite: side vertices covered %d/%d (must be 100/100, J>0 sign)", nu, nv);
       }
       jfree(v);
     }
@@ -3513,7 +3609,7 @@ static void t_gen(void) {
       }
       same = e1 && e2 && fabs(e1->num - e2->num) < 1e-12 && eqsol;
     }
-    CHECK(same, "gen partition: два прогона rounds=40 seed=99 дали разный результат");
+    CHECK(same, "gen partition: two runs with rounds=40 seed=99 gave different results");
     jfree(v1);
     jfree(v2);
     free(a);
@@ -3536,11 +3632,11 @@ static void t_gen(void) {
     for (int i = 0; i < 9; i++) {
       int rc = 0;
       char *o = capture(bad[i], &rc);
-      CHECK(rc == 1, "gen-отказ #%d: ожидался rc=1 (получен %d): %.100s", i, rc, o ? o : "");
+      CHECK(rc == 1, "gen failure #%d: expected rc=1 (got %d): %.100s", i, rc, o ? o : "");
       if (rc == 1 && o) {
         JVal *v = parse_ok(o);
-        CHECK(v && jget(v, "error"), "gen-отказ #%d: нет поля error", i);
-        CHECK(o && strstr(o, "gen"), "gen-отказ #%d: в сообщении нет слова gen: %.120s", i,
+        CHECK(v && jget(v, "error"), "gen failure #%d: no error field", i);
+        CHECK(o && strstr(o, "gen"), "gen failure #%d: the word gen is missing from the message: %.120s", i,
               o ? o : "");
         if (v)
           jfree(v);
@@ -3553,24 +3649,25 @@ int json_selftest(void) {
   st_checks = st_fails = 0;
   printf("=== qbsolve " QB_VERSION " jsonselftest ===\n");
   t_parser();
+  t_errmsg_utf8();
   t_errors();
   t_e2e();
   t_params();
   t_gen();
-  puts("[5] схема и MCP-контракт — валидный JSON");
+  puts("[5] schema and MCP contract — valid JSON");
   {
     char *sch = capture_fp(json_schema);
     JVal *sv = parse_ok(sch);
-    CHECK(sv != NULL, "jsonschema: вывод не парсится: %.140s", sch ? sch : "(null)");
+    CHECK(sv != NULL, "jsonschema: the output does not parse: %.140s", sch ? sch : "(null)");
     if (sv) {
       CHECK(jget(sv, "input") && jget(sv, "output") && jget(sv, "energy_convention"),
-            "jsonschema: нет input/output/energy_convention");
+            "jsonschema: missing input/output/energy_convention");
       JVal *in = jget(sv, "input");
       if (in && in->type == J_OBJ) {
         const char *must[] = {"n",        "h",     "edges", "budget_ms", "seed",
                               "replicas", "t_min", "t_max", "top_k",     NULL};
         for (int i = 0; must[i]; i++)
-          CHECK(jget(in, must[i]) != NULL, "jsonschema: нет описания входа '%s'", must[i]);
+          CHECK(jget(in, must[i]) != NULL, "jsonschema: no input description for '%s'", must[i]);
       }
       jfree(sv);
     }
@@ -3578,24 +3675,24 @@ int json_selftest(void) {
   }
   {
     JVal *t = parse_ok(QB_TOOL_INPUT_SCHEMA);
-    CHECK(t != NULL, "MCP inputSchema не парсится: %.140s", QB_TOOL_INPUT_SCHEMA);
+    CHECK(t != NULL, "the MCP inputSchema does not parse: %.140s", QB_TOOL_INPUT_SCHEMA);
     if (t) {
       JVal *pr = jget(t, "properties");
-      CHECK(pr && pr->type == J_OBJ && pr->nitem >= 14, "MCP inputSchema: свойств %zu",
+      CHECK(pr && pr->type == J_OBJ && pr->nitem >= 14, "MCP inputSchema: %zu properties",
             (size_t)(pr ? pr->nitem : 0));
       const char *must[] = {
           "n",     "h",    "edges",  "budget_ms", "seed",           "replicas",    "t_min", "t_max",
           "top_k", "algo", "rounds", "init",      "want_solutions", "warm_greedy", "name",  NULL};
       for (int i = 0; must[i]; i++)
-        CHECK(jget(pr, must[i]) != NULL, "MCP inputSchema: нет свойства '%s'", must[i]);
+        CHECK(jget(pr, must[i]) != NULL, "MCP inputSchema: missing property '%s'", must[i]);
       JVal *rq = jget(t, "required");
       CHECK(rq && rq->type == J_ARR && rq->nitem == 1 && rq->item[0]->type == J_STR &&
                 !strcmp(rq->item[0]->str, "n"),
-            "MCP: required должен быть [\"n\"]");
+            "MCP: required must be [\"n\"]");
       jfree(t);
     }
   }
-  printf("jsonselftest: %s (%d проверок, %d падений)\n", st_fails ? "ПРОВАЛ" : "OK", st_checks,
+  printf("jsonselftest: %s (%d checks, %d failures)\n", st_fails ? "FAIL" : "OK", st_checks,
          st_fails);
   return st_fails ? 1 : 0;
 }
@@ -3609,11 +3706,11 @@ int main(int argc, char **argv) {
     size_t len = 0;
     char *buf = slurp_stdin(&len);
     if (!buf) {
-      fprintf(stderr, "qbsolve: не удалось прочитать stdin (лимит %d байт)\n", MAX_INPUT);
+      fprintf(stderr, "qbsolve: failed to read stdin (limit %d bytes)\n", MAX_INPUT);
       return 1;
     }
     if (len == 0) {
-      fputs("{\n  \"ok\": false,\n  \"error\": \"пустой stdin: передайте JSON-задачу на stdin "
+      fputs("{\n  \"ok\": false,\n  \"error\": \"empty stdin: pass the JSON task on stdin "
             "(schema: qbsolve jsonschema)\",\n  \"engine\": \"qbsolve " QB_VERSION "\"\n}\n",
             stdout);
       free(buf);
@@ -3635,11 +3732,11 @@ int main(int argc, char **argv) {
     double sec = argc > 2 ? atof(argv[2]) : 1.0;
     int Ns[] = {100, 300, 1000, 3000};
     double cf = argc > 3 ? atof(argv[3]) : 0.12;
-    printf("=== кластеризация графа вызовов (аналог ThinLTO module split), межкластерных связей "
+    printf("=== call-graph clustering (analogue of the ThinLTO module split), inter-cluster edges "
            "%.0f%%\n",
            cf * 100.0);
-    printf("%-7s %-9s %-14s %-14s %-14s %-13s %-11s\n", "N", "всего связей", "наруш. greedy",
-           "наруш. SA", "наруш. PT8", "оптимум(planted)", "flips/s(PT)");
+    printf("%-7s %-9s %-14s %-14s %-14s %-13s %-11s\n", "N", "total links", "violated greedy",
+           "violated SA", "violated PT8", "optimum(planted)", "flips/s(PT)");
     for (int k = 0; k < 4; k++) {
       int n = Ns[k];
       int *truth = malloc(sizeof(int) * n);
@@ -3649,7 +3746,7 @@ int main(int argc, char **argv) {
       double eg = greedy(g, sg);
       int okg = agree(sg, truth, n);
       signed char *sSA = malloc(n);
-      double eSA = sa_chain(g, sSA, sec * 0.4, &tr);
+      (void)sa_chain(g, sSA, sec * 0.4, &tr);
       int oks = agree(sSA, truth, n);
       double t0 = now();
       double ePT = pt(g, 8, sec, s, &tr);
@@ -3693,7 +3790,7 @@ int main(int argc, char **argv) {
       free(s);
       free_graph(g);
     }
-    printf("selftest deltaE: %s (%d расхождений)\n", bad ? "ПРОВАЛ" : "OK", bad);
+    printf("selftest deltaE: %s (%d mismatches)\n", bad ? "FAIL" : "OK", bad);
     return bad ? 1 : 0;
   }
   if (!strcmp(mode, "tune")) {
@@ -3711,10 +3808,10 @@ int main(int argc, char **argv) {
                  {"auto S/3 ; 0.05S", 1 / 3., 0.05, 1},
                  {"auto S   ; 0.02S", 1.0, 0.02, 1}};
     int NS[] = {16, 18, 20, 22};
-    printf("=== калибровка температур: %d стратегий x (%d задач x 4 размера), бюджет %.0f мс, "
-           "эталон — перебор ===\n",
+    printf("=== temperature calibration: %d strategies x (%d tasks x 4 sizes), budget %.0f ms, "
+           "reference — brute force ===\n",
            (int)(sizeof strat / sizeof strat[0]), ninst, ms);
-    printf("%-20s %8s %10s %10s %12s\n", "стратегия", "hit%", "gap mean", "gap max", "flips/s");
+    printf("%-20s %8s %10s %10s %12s\n", "strategy", "hit%", "gap mean", "gap max", "flips/s");
     for (unsigned si = 0; si < sizeof strat / sizeof strat[0]; si++) {
       double hits = 0, gsum = 0, gmax = 0, fps = 0;
       int cnt = 0;
@@ -3768,7 +3865,7 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(mode, "bench")) {
     double sec = argc > 2 ? atof(argv[2]) : 1.0;
-    printf("=== A) точность против перебора (спиновое стекло deg=10 + поля), бюджет %.2f с/прогон "
+    printf("=== A) accuracy vs brute force (spin glass deg=10 + fields), budget %.2f s/run "
            "===\n",
            sec);
     printf("%-5s %-11s %-11s %-11s %-10s %-10s\n", "N", "E_exact", "E_greedy", "E_SA", "gap_SA %",
@@ -3786,14 +3883,14 @@ int main(int argc, char **argv) {
       double ePT = pt(g, 8, sec, sp, &tr);
       printf("%-5d %-11.4f %-11.4f %-11.4f %-10.3f %-10.4f%s\n", n, e0, eg, eSA,
              (eSA - e0) / fabs(e0) * 100.0, ePT,
-             (eSA < e0 - 1e-9 || ePT < e0 - 1e-9) ? "  !! НИЖЕ ТОЧНОГО МИНИМУМА — БАГ" : "");
+             (eSA < e0 - 1e-9 || ePT < e0 - 1e-9) ? "  !! BELOW THE EXACT MINIMUM — BUG" : "");
       free(sg);
       free(sa);
       free(sp);
       free(S);
       free_graph(g);
     }
-    printf("\n=== B) масштаб: throughput и качество на больших N, deg=10, бюджет %.1f с ===\n",
+    printf("\n=== B) scale: throughput and quality at large N, deg=10, budget %.1f s ===\n",
            sec);
     printf("%-7s %-9s %-13s %-13s %-13s %s\n", "N", "time_s", "flips/s(SA)", "flips/s(PT8)", "E_PT",
            "E_greedy");
@@ -3805,7 +3902,7 @@ int main(int argc, char **argv) {
       signed char *s = malloc(n);
       signed char *sg = malloc(n);
       double t0 = now();
-      double eSA = sa_chain(g, s, sec, &tr1);
+      (void)sa_chain(g, s, sec, &tr1);
       double lSA = now() - t0;
       double tp = now();
       double ePT = pt(g, 8, sec, s, &tr2);
@@ -3822,12 +3919,12 @@ int main(int argc, char **argv) {
   if (!strcmp(mode, "solve")) {
     char line[512];
     if (!fgets(line, sizeof line, stdin)) {
-      fprintf(stderr, "пустой ввод\n");
+      fprintf(stderr, "empty input\n");
       return 1;
     }
     int n = 0;
     if (sscanf(line, "ising %d", &n) != 1 || n <= 0) {
-      fprintf(stderr, "1-я строка: ising <N>\n");
+      fprintf(stderr, "first line: ising <N>\n");
       return 1;
     }
     int cap = 1024, m = 0;
@@ -3873,10 +3970,10 @@ int main(int argc, char **argv) {
       printf("%d\n", s[i]);
     return 0;
   }
-  fprintf(stderr, "использование: qbsolve --json < task.json            JSON stdin -> JSON stdout "
-                  "(для ИИ-агента)\n"
-                  "               qbsolve jsonschema                   схема вход/выход\n"
-                  "               qbsolve --mcp                       MCP stdio-сервер (расширение "
+  fprintf(stderr, "usage: qbsolve --json < task.json             JSON stdin -> JSON stdout "
+                  "(for an AI agent)\n"
+                  "               qbsolve jsonschema                   input/output schema\n"
+                  "               qbsolve --mcp                       MCP stdio server (Goose "
                   "Goose: qb_solve, qb_schema)\n"
                   "               qbsolve selftest | jsonselftest | bench [sec] | tune [ninst] "
                   "[ms] | part [sec] [cross]\n"

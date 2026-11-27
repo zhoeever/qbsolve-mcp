@@ -1,5 +1,5 @@
-"""Зонд: для пакета печатает все ветки RDEPEND/PDEPEND с их USE-условиями (AKTIVE/нет),
-чтобы руками увидеть, кто держит атом и как отрабатывают || -альтернативы."""
+"""Probe: for a given package it prints every RDEPEND/PDEPEND branch with its USE conditions (ACTIVE/not),
+so one can see by hand who holds an atom and how ||-alternatives resolve."""
 import json, sys, collections
 
 I = json.load(open("/tmp/qbuse/idx.json")); P = I["pkgs"]
@@ -28,12 +28,12 @@ def show(key, atoms, extra_off=()):
         dep = " ".join(x for x in (raw.get("RDEPEND", ""), raw.get("PDEPEND", "")) if x)
         out = []
         walk(parse(dep), [], out, use)
-        print(f"\n== {pf}  (USE-флагов: {len(use)})  off={list(extra_off)}")
+        print(f"\n== {pf}  (USE flags: {len(use)})  off={list(extra_off)}")
         for a, ch in out:
             if atoms and not any(a == x or a.startswith(x) for x in atoms):
                 continue
             act = all((c[0] != '-') == (c[1:] in use) for c in ch)
-            print(f"   {'АКТИВНО' if act else 'не активна':>10}  {a:34s} {' & '.join(ch) or '(безусловно)'}")
+            print(f"   {'ACTIVE' if act else 'inactive':>10}  {a:34s} {' & '.join(ch) or '(unconditional)'}")
 
 if __name__ == "__main__":
     show("app-emulation/qemu", ["sys-firmware", "app-crypt", "dev-libs/gmp", "net-libs", "sys-libs/pam"])
@@ -43,5 +43,5 @@ if __name__ == "__main__":
     show("media-video/ffmpeg", ["media-libs/dav1d", "media-libs/libaom"])
     show("gnome-base/librsvg", ["media-libs/dav1d"])
     show("dev-qt/qtbase", ["dev-libs/icu", "media-libs/libjpeg", "media-libs/libpng", "x11-libs/libICE"])
-    # что останется, если выключить только qemu_softmmu_targets_x86_64
+    # what is left if only qemu_softmmu_targets_x86_64 is turned off
     show("app-emulation/qemu", ["sys-firmware"], extra_off=("pin-upstream-blobs",))

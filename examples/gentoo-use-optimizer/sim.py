@@ -1,11 +1,11 @@
-"""Stage 7: независимая симуляция depclean (замыкание keep-множества) для заданного
-набора выключенных USE-флагов. Полностью отделено от QUBO-модели: берёт RDEPEND/PDEPEND
-всех установленных пакетов и считает, что реально отвалятся.
+"""Stage 7: independent depclean simulation (closure of the keep set) for a given set
+of disabled USE flags. Fully separated from the QUBO model: it takes the RDEPEND/PDEPEND
+of all installed packages and computes what would really fall off.
 
-rem(p) <=> ни один остающийся пакет его не требует. Учитываем транзитивность:
-если r держит p, а r сам остаётся -> p остаётся.
-С ||-группами консервативно: считаем, что r требует КАЖДОГО альтернативного атома
-(то есть оценка снизу — реальный выигрыш может быть чуть больше).
+rem(p) <=> no remaining package requires it. Transitivity is accounted for:
+if r holds p and r itself stays -> p stays.
+For ||-groups we are conservative: we assume r requires EVERY alternative atom
+(i.e. this is a lower bound - the real gain may be slightly larger).
 """
 import json, sys, collections
 
@@ -31,7 +31,7 @@ def use_of(key):
     return set(P[pf]["use"]) - OFF.get(key, set())
 
 def requires_map(key):
-    """{d: [conds]} - какие атомы требует key при своём (изменённом) USE."""
+    """{d: [conds]} - which atoms key requires given its own (modified) USE."""
     out = collections.defaultdict(list)
     for pf in BY[key]:
         rec = P[pf]
@@ -42,7 +42,7 @@ def requires_map(key):
         collect(parse(dep), frozenset(), use, paths, forb, off, 0)
         for a, ps in paths.items():
             for c in ps:
-                if all((f in use) for f in c):          # ветка активна
+                if all((f in use) for f in c):          # branch is active
                     out[a].append(c)
     return out
 
@@ -59,7 +59,7 @@ while changed:
 removable = [k for k in KEYS if k not in keep]
 b = lambda k: max((P[pf]["bytes"] for pf in BY[k]), default=0)
 tot = sum(b(k) for k in removable)
-print(f"выключено флагов: {len(S_ARG)} | keep={len(keep)} | отвалятся: {len(removable)} пакетов "
+print(f"flags disabled: {len(S_ARG)} | keep={len(keep)} | will fall off: {len(removable)} packages "
       f"= {tot/2**20:.2f} MiB")
 for k in sorted(removable, key=lambda k: -b(k))[:25]:
     print(f"   - {k:40s} {b(k)/2**20:8.2f} MiB")
