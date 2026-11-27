@@ -8,8 +8,8 @@ solve_price/verify_identity/ising_energy. We only substitute the module's data (
 TITLE/PAIRS/PARTNER/BUDGET/BUDGET_MS/REPLICAS/SEED/TOP_K and pair_pen) with chunks cut out of
 the messages table of sessions.db.
 
-Length estimate: this machine has no tiktoken -> heuristic (Cyrillic ~2.5 chars/token,
-Latin/code ~3.8). Error is roughly +-15%, so we subtract --reserve (100 tokens) from the budget
+Length estimate: this machine has no tiktoken -> heuristic (Cyrillic ~2.2 chars/token,
+Latin/code ~3.5; see CYR_DIV/OTH_DIV, an upper bound on purpose). Error is roughly +-15%, so we subtract --reserve (100 tokens) from the budget
 and the payload limit is solved for iteratively against the measured value (see item 2 below).
 
 Two things are specific to a "live" corpus (the synthetic pack_context did not have them):

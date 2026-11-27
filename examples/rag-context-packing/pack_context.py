@@ -378,8 +378,11 @@ def main():
     a = ap.parse_args()
     BUDGET_MS, REPLICAS, SEED = a.budget_ms, a.replicas, a.seed
 
-    print(f"# RAG context packing: N={N} chunks, ΣL={sum(L)} tokens, limit B={BUDGET}, "
-          f"topics={len(TOPICS)}, QUBO edges={len(PAIRS)}")
+    # --emit is the machine-readable mode (its output is meant to be piped straight into
+    # `qbsolve --json`), so the banner stays out of it; the human modes keep their header.
+    if not a.emit:
+        print(f"# RAG context packing: N={N} chunks, ΣL={sum(L)} tokens, limit B={BUDGET}, "
+              f"topics={len(TOPICS)}, QUBO edges={len(PAIRS)}")
 
     if a.emit:
         print(json.dumps(task_json(build(a.emit), f"rag-pack p={a.emit}"),

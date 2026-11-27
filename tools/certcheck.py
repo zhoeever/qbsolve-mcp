@@ -11,11 +11,21 @@ def E_ising(n, h, edges, s):
     return E
 
 def check(path):
-    raw = open(path, encoding='utf-8').read()
+    try:
+        raw = open(path, encoding='utf-8').read()
+    except OSError as e:
+        print(f"--- {path}: cannot read: {e}")
+        return False
     d = json.loads(raw)                      # strict: fails on malformed JSON
     ok = True
     def bad(msg):
         nonlocal ok; ok = False; print("  FAIL:", msg)
+    if 'certificate' not in d or 'n' not in d or 'best_solution' not in d:
+        # a plain task (no gen) is a legitimate qbsolve output; it just has nothing to certify
+        bad("no 'certificate'/'n'/'best_solution' — certcheck verifies gen-mode benchmarks only; "
+            "for a plain task recompute E from h/edges yourself "
+            "(see examples/rag-context-packing/README.md)")
+        return False
     n = d['n']; c = d['certificate']; kind = c['kind']
     sol = d['best_solution']
     s = sol if isinstance(sol, list) else [int(x) for x in sol]
@@ -92,6 +102,13 @@ def check(path):
     print("    VERDICT:", "OK" if ok else "PROBLEMS")
     return ok
 
-allok = all(check(p) for p in sys.argv[1:])
+paths = sys.argv[1:]
+if not paths:
+    print("usage: python3 tools/certcheck.py <solver-output.json> [...]\n"
+          "the files must come from a gen-mode run (qbsolve --json with {\"gen\": {...}}):\n"
+          "that is the only case with a provable bound to check. Exit 0 = all certificates hold.",
+          file=sys.stderr)
+    sys.exit(2)
+allok = all(check(p) for p in paths)
 print("\n=== ALL FILES:", "OK" if allok else "PROBLEMS FOUND", "===")
 sys.exit(0 if allok else 1)

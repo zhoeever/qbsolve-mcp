@@ -149,27 +149,33 @@ clang -O2 -march=native -fopenmp -Wall -Wextra -Werror qbsolve.c -o qbsolve -lm
 selftest deltaE: OK (0 mismatches)
 jsonselftest: OK (667 checks, 0 failures)
 
-$ find "$T" -type f | wc -l                # 52 == git ls-files | wc -l: no untracked file leaks in
+$ find "$T" -type f | wc -l                # 52 == git ls-files (53 after make: ./qbsolve itself)
 $ grep -rn "c24[0-9]2" "$T" | wc -l        # 0  — build-machine account name (class = not self-matching)
 $ grep -rn "/[hH]ome/" "$T" | wc -l        # 0  — no absolute user home in any source or recipe
-$ grep -rlP '[\x{0400}-\x{04ff}]' "$T" | wc -l   # 0  — no Cyrillic in the published tree
+$ grep -rlIP '[\x{0400}-\x{04ff}]' "$T" | wc -l   # 0 — no Cyrillic in any text file
 $ python3 -m py_compile "$T"/tools/*.py "$T"/examples/*/*.py && bash -n "$T"/examples/*/run.sh
 $ goose recipe validate recipes/qbsolve.yaml && goose run --recipe recipes/qbsolve.yaml --render-recipe
 ```
 
+The counts above were taken before the build (52 files = `git ls-files | wc -l`, nothing untracked in
+the archive) and the scans re-run after it; the 53rd file is the freshly compiled `qbsolve` binary.
+A byte-level Cyrillic scan without `-I` reports that binary: ELF data sections contain byte pairs that
+happen to decode as Cyrillic, which is noise, not text — the `-I` (binary-excluded) scan is empty, and
+so is the one over every tracked file in the repository.
+
 `make test` in the extracted tree is warning-free (`-Wall -Wextra -Werror`): `selftest deltaE: OK
 (0 mismatches)`, `jsonselftest: OK (667 checks, 0 failures)`. All Python in `tools/` and `examples/`
 compiles, `run.sh` passes `bash -n`, the recipe validates, and its rendered form resolves
-`extensions[].cmd` to the archive's own `qbsolve` — i.e. the published recipe works from any clone
-location.
+`extensions[].cmd` to the archive's own `qbsolve` (`/tmp/…/recipes/../qbsolve`) — i.e. the published
+recipe works from any clone location, which is the point of the `recipe_dir` change.
 
 The tree is not *pure* ASCII and does not pretend to be: `grep -rlP '[^\x00-\x7f]'` matches the
 sources because of typographic and mathematical characters (`→`, `Σ`, `∈`, `≈`, `±`, `—`, `‰`) and the
 parser's deliberate UTF-8 test vectors (`naïve`, `é`, `€` in `qbsolve.c`). None of them is Cyrillic.
 The Russian coverage patterns of the rag example, which must match a Russian-language goose session,
-are spelled as `\uXXXX` escapes; `git grep -l '\\u04'` confines them to
-`examples/rag-context-packing/digest_from_session.py`, so the pattern data is inert ASCII in git and
-only becomes Cyrillic at run time in the audit output.
+are spelled as Unicode escapes (backslash, `u`, four hex digits), and a scan for that form confines
+them to `examples/rag-context-packing/digest_from_session.py`: the pattern data is inert ASCII in git
+and only becomes Cyrillic at run time, in the audit output.
 
 `tools/certcheck.py` was run against freshly generated certificates (partition n=200 maxval=2896
 seed=42 and bipartite m=3000 seed=7): both `VERDICT: OK`, `gap_to_optimum = 0`, external `sum a_i^2`
