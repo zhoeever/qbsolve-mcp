@@ -32,6 +32,10 @@ a package manager, or a GPU.
   couplings) and on bipartite MaxCut (`n=200`, 398 edges); 96 benchmark runs (4 engines x 3 budgets x
   3 seeds x 2 instances) with the certificates re-checked by an independent verifier - see
   [RESULTS-n200.md](RESULTS-n200.md).
+- **Measured against other people's instances.** On DIMACS Gset MaxCut, `pt` is within 0.10% of the
+  published best-known cuts at a 10 s budget and exact on G1 (11,624, 3/3 seeds at 60 s) and G11
+  (564); where it loses, the loss is written down too - `sb` is 4.61% off on G11, and 6x more time on
+  G14 bought one edge. See *Third-party instances* below.
 
 ## Quick start
 
@@ -238,6 +242,72 @@ GOOSE_MODE=auto goose run --recipe recipes/qbsolve.yaml \
 - `./qbsolve jsonselftest` now runs 918 checks, 107 of them in the `[8]` output-purity section
   described in RESULTS section 11.1.
 
+## Third-party instances: Gset MaxCut against published best-known values
+
+Everything above this line is measured on instances the solver generates itself. That is the only
+honest way to get a *provable* optimum, and also the easiest way to look strong, because nobody else
+has to agree the instance is hard. So this section uses someone else's collection and someone else's
+numbers.
+
+Instances: the Gset MaxCut collection (Johnson & Trick), read from the public mirror
+`0816keisuke/max-cut-problem-benchmark`, whose README publishes the best-known-solution (BKS) table
+reproduced below. Ising mapping: `J_uv = +w` (antiferromagnetic), so
+`MaxCut = (sum(w) - E) / 2`; this was checked on a unit-weight triangle (must give cut 2) and on a
+signed two-edge path `(+5, -3)` (must give 5, i.e. the negative edge is deliberately left uncut).
+All four instances have weights `+-1`, so the float32 CSR storage is exact here and is not part of
+the result. Every cut below was recomputed from `best_solution` by the harness; the solver's own
+`best_energy` field was not trusted. Budgets are wall-clock (`budget_ms`, `rounds: 0`, anytime),
+one process at a time: 7 seeds at 1 s, 5 seeds at 10 s, 3 seeds at 60 s.
+
+| Instance | n | edges | BKS | pt 1 s | pt 10 s | pt 60 s | tabu 1 s | tabu 10 s | sb 1 s | sb 10 s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| G1 | 800 | 19,176 | 11,624 | 0.03% | 0.03% | **0.00%** (3/3) | 0.32% | 0.29% | 0.80% | 0.70% |
+| G11 | 800 | 1,600 | 564 | 0.35% | **0.00%** (2/5) | - | 0.35% | 0.35% | 5.32% | 4.61% |
+| G14 | 800 | 4,694 | 3,064 | 0.10% | 0.10% | 0.07% (0/3) | 0.46% | 0.46% | 3.20% | 2.97% |
+| G22 | 2,000 | 19,990 | 13,359 | 0.06% | 0.03% | - | 1.58% | 0.68% | 1.43% | 1.37% |
+
+What the numbers say, including the parts that do not flatter us:
+
+- `pt` lands within 0.10% of the published best on all four graphs at a 10 s budget, hits the exact
+  BKS on G1 (11,624) on all three 60 s seeds, and on G11 (564) on 2 of 5 10 s seeds. `pt` is the
+  only engine that earns the word "default".
+- The 60 s control on G14 is the interesting negative result: best 3,062 vs BKS 3,064 (0.07%), and
+  the median stayed at 3,060 - exactly the 10 s median. Six times the budget bought one extra edge.
+  That is the plateau of a single Markov chain, not a budget problem; more time is the wrong lever.
+- `tabu` is 2-20x behind `pt` at equal wall-clock (G22: 0.68% vs 0.03%), and `sb` is worse still: on
+  the `+-1` toroidal lattice G11 it is 4.61% off, which is not a competitive answer at any budget.
+  The claim that `sb` and `tabu` are secondary engines now has third-party evidence behind it.
+- A 0.03% gap on G1 is about six edges out of 19,176. The specialised MaxCut heuristics that produced
+  these BKS values (GRASP / ILS with cluster moves, two decades of tuning on this single problem) live
+  in exactly that range. We are near them on solution quality at a commodity budget; we are not near
+  them on the worst instances, and we have no way to know how far from optimal 3,062 is.
+- **No competing solver actually ran in this table.** MQLib was cloned and failed to build (missing
+  `<iterator>` include under libc++); we did not patch a vendored dependency to make a competitor
+  appear, so the comparator is the published BKS, not a reproduced run. Read the table as "distance
+  to a known good solution", not as "beats solver X".
+
+## Number partitioning against an exact MIP solver
+
+The same honesty test applied to the instance family this repository is built around: `n = 200`
+numbers in `[26, 2890]`, three generator seeds, whose optima are theorems via
+`E(s) = (sum a_i s_i)^2 - sum a_i^2`. Comparator: HiGHS 1.16 through `highspy`, MILP
+`min t` s.t. `t >= |sum a_i (2 x_i - 1)|`, `t` integer, `x` binary; `E* = t*^2 - sum a_i^2`.
+
+| Instance (gen seed) | proven optimum | qbsolve pt 1 s | qbsolve pt 10 s | HiGHS |
+|---|---|---|---|---|
+| 2024 | -601,708,610 | 0.0000% | 0.0000% | exact, proved, 0.02 s |
+| 7 | -525,221,576 | 0.0000% | 0.0000% | exact, proved, < 0.1 s |
+| 12345 | -572,462,224 | 0.0000% | 0.0000% | exact, proved, < 0.1 s |
+
+This is the sharpest criticism of our own benchmark set, so it belongs in the README rather than in a
+private note: an off-the-shelf exact solver closes these instances at the root, because the LP bound
+on `t` is 0 and any integral perfect partition is therefore certified instantly. `n = 200` partitioning
+is not hard. It is an excellent *certificate* fixture - the optimum is checkable without trusting any
+solver - and a poor difficulty demo. Anyone advertising a breakthrough on these numbers is selling you
+the test fixture. On Gset MaxCut the situation inverts: at these sizes nobody has a lower bound, so a
+"0.00% gap to BKS" is a claim about heuristics only, and `certificate` can report the externally
+recomputable cut value but cannot claim optimality.
+
 ## Limitations, stated plainly
 
 - The solver minimises; constraints must be encoded as penalties in the objective. `gen` instances
@@ -254,6 +324,12 @@ GOOSE_MODE=auto goose run --recipe recipes/qbsolve.yaml \
 - `replicas > threads` is allowed (chains are laid out over the pool) and warned about.
 - `gen.kind = partition` needs `3 <= n <= 2000`, `maxval in [2, 2896]`; bipartite needs
   `4 <= n <= 5000`. All violations are clean `ok:false` messages.
+- On third-party instances there is nothing to certify. `certificate` reports `attained` and
+  `gap_to_optimum` only where a bound exists by construction (`gen` partition / bipartite). On Gset
+  MaxCut the best it can do is hand over the data an external verifier needs to recompute the cut
+  (`tools/certcheck.py`), which is a claim about the solution, not about its optimality.
+- The Gset comparison has no reproduced competitor run in it: we measure distance to published BKS
+  values, not head-to-head speed against a tuned MaxCut heuristic (MQLib did not build; see above).
 
 ## Repository layout
 

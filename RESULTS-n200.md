@@ -478,3 +478,97 @@ python3 tools/mcp_probe.py               # section 12
 python3 tools/certcheck.py out1.json out2.json   # external certificate check
 python3 tools/ascii_check.py             # section 11.1 hygiene gate
 ```
+
+---
+
+## 16. External instances: DIMACS Gset MaxCut, and an exact MIP comparator
+
+Sections 1-15 measure the solver against itself: the instances come from `gen`, the optima are
+theorems, and every claim is checkable - but the difficulty of the benchmark is also our own choice.
+This section uses a third-party instance set and third-party reference values.
+
+### 16.1 Setup
+
+* Instances: Gset MaxCut (Johnson & Trick), from the public mirror
+  `0816keisuke/max-cut-problem-benchmark`; its README publishes the BKS table used as reference.
+  Four graphs, the smallest in the collection so that they fit the supported `n <= 2000` range:
+  G1 (random), G11 (`+-1` weighted toroidal lattice), G14 (planar), G22 (sparse, n=2000).
+* Mapping: `J_uv = +w` (antiferromagnetic) and `MaxCut = (sum(w) - E) / 2`. With signed `w` this
+  identity still holds edge by edge: an edge contributes `+w` when uncut and `-w` when cut.
+* Conversion verified before any long run: unit-weight triangle must return cut 2 (it did), signed
+  path `(+5, -3)` must return cut 5, i.e. the negative edge left uncut (it did). The harness also
+  asserts `m` from the header equals the number of parsed edges, so a silent truncation cannot pass.
+* Independent scoring: cut values are recomputed in Python from `best_solution`, never read from
+  `best_energy`. `edges_used` was checked to equal `m` for every task, so no edge was dropped.
+* All four instances carry weights `+-1` (`max|w| = 1`), so float32 CSR rounding is not a factor.
+* Ladder health on foreign graphs: with `rounds: 0` the feedback calibration reports
+  `temperatures.source = auto-feedback` and, on G1, `swap_acceptance_overall_effective = 0.499` -
+  inside the healthy corridor 0.25..0.65, no calibration warning emitted, at ~7.2e7 flips/s. The
+  results below are not an artifact of a mis-scaled ladder (with an explicit tiny `rounds` probe the
+  same instance does warn, and that configuration was not used here).
+* Protocol: wall-clock budget via `budget_ms` with `rounds: 0` (anytime), one solver process at a
+  time, seeds 1-7 at 1 s, seeds 1-5 at 10 s, seeds 1-3 at 60 s. Machine: 4-core i3-1215U.
+
+### 16.2 Results (gap to BKS, best over seeds; median and hit-count in parentheses)
+
+| Instance | BKS | pt 1 s | pt 10 s | pt 60 s | tabu 1 s | tabu 10 s | sb 1 s | sb 10 s |
+|---|---|---|---|---|---|---|---|---|
+| G1 | 11,624 | 0.03% (11,616 / 0-7) | 0.03% (11,619 / 0-5) | **0.00%** (11,624 / 3-3) | 0.32% (11,582) | 0.29% (11,582) | 0.80% (11,511) | 0.70% (11,534) |
+| G11 | 564 | 0.35% (560 / 0-7) | **0.00%** (562 / 2-5) | not run | 0.35% (558) | 0.35% (556) | 5.32% (534) | 4.61% (536) |
+| G14 | 3,064 | 0.10% (3059 / 0-7) | 0.10% (3060 / 0-5) | 0.07% (3060 / 0-3) | 0.46% (3047) | 0.46% (3048) | 3.20% (2963) | 2.97% (2970) |
+| G22 | 13,359 | 0.06% (13,346 / 0-7) | 0.03% (13,350 / 0-5) | not run | 1.58% (13,138) | 0.68% (13,247) | 1.43% (13,152) | 1.37% (13,172) |
+
+Per-seed detail for the two decisions this section exists to inform:
+
+```
+G1  pt  10s: 11621 11621 11611 11619 11600    (best 11621, 0.03%)
+G1  pt  60s: 11624 11624 11624                (exact BKS, 3/3)
+G11 pt  10s:   564   562   564   562   562    (exact BKS on 2/5)
+G14 pt  10s:  3059  3060  3061  3061  3060    (best 3061)
+G14 pt  60s:  3060  3060  3062                (best 3062; median unchanged at 3060)
+```
+
+### 16.3 What this buys us, and what it costs us
+
+* Positive: `pt` is within 0.10% of twenty-year-old published bests on graphs it has never seen,
+  at a 10 s budget on a laptop CPU, and it reaches 11,624 on G1 reproducibly (3/3 at 60 s) plus 564
+  on G11 (2/5 at 10 s). Those two are exact optima by the community's standard.
+* Negative and instructive: the 60 s control on G14 did not converge to 3,064. Best moved 3,061 ->
+  3,062 (one edge) and the median did not move at all. Six times the wall-clock bought 0.03
+  percentage points, which is the signature of a single-chain plateau - the fix is a different
+  search (restarts, population, or a proper ILS kick), not a bigger number in `budget_ms`.
+* Negative: `sb` is not competitive on external graphs. 4.61% on G11 and 2.97% on G14 at 10 s, while
+  `pt` was 0.00% and 0.10%. `tabu` sits in between and is 2-20x behind `pt` at equal wall-clock.
+  The README's "use pt as default, sb as a second opinion" is now backed by third-party data.
+* Cost: no lower bound exists at these sizes, so `attained` / `gap_to_optimum` cannot be reported,
+  and a "0.00% gap" here means "tied a known good solution", not "proved optimal". That distinction
+  is the point of the certificate feature and this table disagree about nothing - one is about
+  solution validity, the other about optimality, and only the former is available on foreign graphs.
+* Honest gap in the experiment: MQLib was cloned as an executable competitor and failed to build
+  (`no member named 'back_inserter'` - a missing `<iterator>` include under libc++). We did not patch
+  a vendored dependency, so no third-party heuristic was actually run; the comparator is the BKS
+  table. Treat this as distance-to-known-good, not as a win over a solver.
+
+### 16.4 Exact MIP comparator on the internal partition instance
+
+To check whether our own headline instance family is hard, the `n = 200` partition instances were
+also handed to HiGHS 1.16 (`highspy`) as a MILP: `min t` s.t. `t >= +/-(sum a_i (2 x_i - 1))`,
+`x` binary, `t` integer, with `E* = t*^2 - sum a_i^2`. Weights were taken from the solver's own
+`certificate.weights_a`, so both solvers saw the identical instance.
+
+| gen seed | proven optimum | qbsolve pt 1 s | qbsolve pt 10 s | HiGHS (time limit 1/10/60 s) |
+|---|---|---|---|---|
+| 2024 | -601,708,610 | 0.0000% | 0.0000% | exact, proved optimal, 0.02 s |
+| 7 | -525,221,576 | 0.0000% | 0.0000% | exact, proved optimal, < 0.1 s |
+| 12345 | -572,462,224 | 0.0000% | 0.0000% | exact, proved optimal, < 0.1 s |
+
+HiGHS closes these at the root: the LP relaxation bound on `t` is 0, so the first integral perfect
+partition it finds is certified without branching. Verified independently - the returned point was
+integral (0 non-integer columns) and its recomputed energy equalled the theorem's optimum exactly.
+
+Conclusion we did not want and are recording anyway: `n = 200` number partitioning is an easy
+instance family. It is a good fixture for the *certificate* path (the optimum is checkable without
+trusting a solver, and 19,900 dense couplings exercise the storage and delta-energy bookkeeping) and
+a bad fixture for advertising difficulty. Comparisons that put qbsolve only on these numbers should
+be read as acceptance tests, not as benchmarks. The Gset table in 16.2 is the first result here that
+could embarrass us, and 16.3 keeps the embarrassing part.
