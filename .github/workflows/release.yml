@@ -40,6 +40,8 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          allowUpdates: true # a re-run on the same tag refreshes assets instead of erroring
+          makeLatest: always
           files: |
             qbsolve
             schema.json

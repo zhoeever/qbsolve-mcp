@@ -1,0 +1,74 @@
+name: portability probe (gcc, advisory)
+
+# The author's machine has no gcc at all (GCC-free toolchain), so a red gcc row on main would
+# mean fixing blind, from a log, on a compiler that cannot be run locally. This workflow exists
+# so that never happens: it is advisory, it does not gate main, and when it breaks it opens an
+# issue carrying the log tail - so the failure arrives as context, not as a badge.
+
+on:
+  schedule:
+    - cron: "37 3 * * *" # nightly: a runner image update shows up here first
+  workflow_dispatch:
+  push:
+    paths: [qbsolve.c]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  gcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      built: unknown
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install gcc
+        run: sudo apt-get update && sudo apt-get install -y gcc python3
+
+      - name: "Build portable, strict (no -march=native: that is gcc option churn, not ours)"
+        run: |
+          set -o pipefail
+          if make CC=gcc CFLAGS="-O2 -fopenmp -Wall -Wextra -Werror" 2>&1 | tee build.log; then
+            echo "built=yes" >> "$GITHUB_ENV"
+          else
+            echo "built=no" >> "$GITHUB_ENV"
+          fi
+
+      - name: Selftests, but only if it compiled
+        if: env.built == 'yes'
+        run: |
+          ./qbsolve selftest
+          ./qbsolve jsonselftest
+
+      - name: Report - issue on breakage, note on the run either way
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHORT: ${{ github.sha }}
+        run: |
+          SHORT="${SHORT:0:7}"
+          if [ "$built" = "yes" ]; then
+            echo "gcc build and selftests: OK on \`$SHORT\`" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "gcc build broke on \`$SHORT\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Nightly gcc probe failed. Not a gate - main and the clang build are unaffected."
+            echo
+            echo "``````"
+            tail -40 build.log
+            echo "``````"
+            echo
+            echo "Reproduce: \`make CC=gcc CFLAGS=\"-O2 -fopenmp -Wall -Wextra -Werror\"\`"
+          } > body.md
+          # Dedupe: one open probe issue at a time, so a broken state does not become spam.
+          if [ -n "$(gh issue list --state open --search 'gcc portability probe in:title' \
+                      --json number --limit 5 | grep number)" ]; then
+            echo "an open probe issue already exists; not creating another" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh issue create --title "gcc portability probe: build broke on $SHORT" --body-file body.md \
+            >> "$GITHUB_STEP_SUMMARY" 2>&1 || true

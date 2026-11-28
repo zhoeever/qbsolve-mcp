@@ -25,8 +25,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cc: [clang, gcc]
-    continue-on-error: ${{ matrix.cc == 'gcc' }} # clang is the tested compiler
+        cc: [clang]
+    # gcc is NOT a gate here: see .github/workflows/portability.yml (advisory nightly probe that
+    # files an issue when it breaks). clang is the compiler this project is developed and
+    # benchmarked with, and the only one available on the author's machine.
+
     name: ${{ matrix.cc }} strict build + certificate gate
 
     steps:
@@ -39,14 +42,7 @@ jobs:
 
       - name: Build (-Wall -Wextra -Werror)
         run: |
-          if [ "${{ matrix.cc }}" = gcc ]; then
-            # Portability row. No -march=native: on the runner CPU gcc emits its own
-            # -mavx10.1 alias notes, and this row exists to check the code, not gcc's
-            # option migration. clang stays on the native flags the README benchmarks use.
-            make CC=gcc CFLAGS="-O2 -fopenmp -Wall -Wextra -Werror"
-          else
-            make CC=clang CFLAGS="-O2 -march=native -fopenmp -Wall -Wextra -Werror"
-          fi
+          make CC=clang CFLAGS="-O2 -march=native -fopenmp -Wall -Wextra -Werror"
 
       - name: Selftests (deltaE, JSON, invariants vs exact references)
         run: make test
