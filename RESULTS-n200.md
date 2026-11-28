@@ -516,7 +516,7 @@ This section uses a third-party instance set and third-party reference values.
 | G1 | 11,624 | 0.03% (11,616 / 0-7) | 0.03% (11,619 / 0-5) | **0.00%** (11,624 / 3-3) | 0.32% (11,582) | 0.29% (11,582) | 0.80% (11,511) | 0.70% (11,534) |
 | G11 | 564 | 0.35% (560 / 0-7) | **0.00%** (562 / 2-5) | not run | 0.35% (558) | 0.35% (556) | 5.32% (534) | 4.61% (536) |
 | G14 | 3,064 | 0.10% (3059 / 0-7) | 0.10% (3060 / 0-5) | 0.07% (3060 / 0-3) | 0.46% (3047) | 0.46% (3048) | 3.20% (2963) | 2.97% (2970) |
-| G22 | 13,359 | 0.06% (13,346 / 0-7) | 0.03% (13,350 / 0-5) | not run | 1.58% (13,138) | 0.68% (13,247) | 1.43% (13,152) | 1.37% (13,172) |
+| G22 | 13,359 | 0.06% (13,346 / 0-7) | 0.03% (13,350 / 0-5) | 0.03% (13,354 / 0-3) | 1.58% (13,138) | 0.68% (13,247) | 1.43% (13,152) | 1.37% (13,172) |
 
 Per-seed detail for the two decisions this section exists to inform:
 
@@ -526,6 +526,7 @@ G1  pt  60s: 11624 11624 11624                (exact BKS, 3/3)
 G11 pt  10s:   564   562   564   562   562    (exact BKS on 2/5)
 G14 pt  10s:  3059  3060  3061  3061  3060    (best 3061)
 G14 pt  60s:  3060  3060  3062                (best 3062; median unchanged at 3060)
+G22 pt  60s: 13355 13354 13352                (best 13355, 0.03%; median 13354)
 ```
 
 ### 16.3 What this buys us, and what it costs us
@@ -540,10 +541,12 @@ G14 pt  60s:  3060  3060  3062                (best 3062; median unchanged at 30
 * Negative: `sb` is not competitive on external graphs. 4.61% on G11 and 2.97% on G14 at 10 s, while
   `pt` was 0.00% and 0.10%. `tabu` sits in between and is 2-20x behind `pt` at equal wall-clock.
   The README's "use pt as default, sb as a second opinion" is now backed by third-party data.
-* Cost: no lower bound exists at these sizes, so `attained` / `gap_to_optimum` cannot be reported,
-  and a "0.00% gap" here means "tied a known good solution", not "proved optimal". That distinction
-  is the point of the certificate feature and this table disagree about nothing - one is about
-  solution validity, the other about optimality, and only the former is available on foreign graphs.
+* Cost: no lower bound exists for our run at these sizes, so `attained` / `gap_to_optimum` cannot be
+  reported on G14 / G22, and a "0.00% gap" here means "tied a known good solution", not "proved
+  optimal" - except on G11, where CP-SAT independently proved 564 (section 16.6), which turns our tied
+  value into a theorem. That distinction is the point of the certificate feature and this table
+  disagree about nothing: one is about solution validity, the other about optimality, and only the
+  former is available from qbsolve on foreign graphs.
 * Honest gap in the experiment: MQLib was cloned as an executable competitor and failed to build
   (`no member named 'back_inserter'` - a missing `<iterator>` include under libc++). We did not patch
   a vendored dependency, so no third-party heuristic was actually run; the comparator is the BKS
@@ -572,3 +575,99 @@ trusting a solver, and 19,900 dense couplings exercise the storage and delta-ene
 a bad fixture for advertising difficulty. Comparisons that put qbsolve only on these numbers should
 be read as acceptance tests, not as benchmarks. The Gset table in 16.2 is the first result here that
 could embarrass us, and 16.3 keeps the embarrassing part.
+
+### 16.5 MQLib head-to-head: built, run, and it beats us on one instance
+
+Build line that worked:
+
+```
+make -j4 CXXFLAGS="-O3 -std=c++14 -include iterator -Iinclude -w"     # clang++ 23 / libc++
+```
+
+Two things worth recording about it, because both would otherwise silently change the comparison:
+
+* `-include iterator` is what fixes `no member named 'back_inserter' in namespace 'std'` (the library
+  misses the include) without touching a single tracked file.
+* `-std=c++17` does **not** build even with that include: `src/heuristics/qubo/katayama2000.cpp` and
+  `katayama2001.cpp` call `std::random_shuffle`, which C++17 removed. C++14 keeps it (deprecated but
+  present). So the library needed a standard-version downgrade, not only the include shim - still no
+  source edits, and the MaxCut heuristics themselves are unaffected by which standard is used.
+* Heuristic codes are upper case (`BURER2002`); a lowercase name makes the binary print the catalog
+  and exit, which parses as a "run" if you are not careful.
+* The instance format matched the Gset files unchanged (first line `n m`, then 1-based `u v w`). The
+  repository's own sample (`(1,2)=3, (2,3)=-2`, documented best 3) confirmed MQLib maximises the
+  **signed** cut, the same objective our `J_uv = +w` mapping implies.
+
+Screening pass first (1 seed each, 1 s and 10 s, all four graphs) over `BURER2002`, `MERZ2004`,
+`PARDALOS2008`, `FESTA2002GVNS`: the last two were far behind (`PARDALOS2008` 0.37%-6.03% off,
+`FESTA2002GVNS` 0.45%-5.32% off at 10 s), so the 5-seed head-to-head used the two strongest. Every
+seed is listed; nothing was dropped.
+
+```
+G1  (BKS 11,624)  1s  BURER2002 11624 11608 11623 11603 11610   best 11624 (1/5 exact)
+                  10s BURER2002 11624 11624 11624 11624 11624   best 11624 (5/5 exact)
+                  10s MERZ2004  11624 11624 11605 11607 11624   best 11624 (3/5 exact)
+                  1s  MERZ2004  11586 11601 11582 11605 11594   best 11605
+                  10s qbsolve pt 11621 11621 11611 11619 11600   best 11621, 0/5 exact
+                  60s qbsolve pt 11624 11624 11624               best 11624, 3/3 exact
+G11 (BKS 564)     10s BURER2002   558   558   560   560   560   best 560
+                  10s MERZ2004    564   564   562   562   564   best 564 (3/5 exact)
+                  10s qbsolve pt  564   562   564   562   562   best 564 (2/5 exact)
+G14 (BKS 3,064)   10s BURER2002  3057  3053  3060  3056  3058   best 3060
+                  10s MERZ2004   3058  3055  3061  3053  3054   best 3061
+                  10s qbsolve pt 3059  3060  3061  3061  3060   best 3061
+G22 (BKS 13,359)  10s BURER2002 13346 13345 13332 13351 13346   best 13351
+                  10s MERZ2004  13299 13312 13289 13288 13297   best 13312
+                  10s qbsolve pt 13355 (best of 5; median 13350)
+```
+
+Verdict, including the part we would rather not write:
+
+* **G1 is a loss.** BURER2002 reaches the exact 11,624 on 5/5 seeds in 10 s, single-threaded. `pt`
+  reaches it at 60 s on 3/3 seeds and never at 10 s (best 11,621). A purpose-built MaxCut local
+  search with multi-start refinement is simply better on that graph, and a 6x-longer budget is our
+  answer, not a win.
+* **G11, G14, G22 are wins or ties at equal wall-clock**: G11 best 564 vs 560/564 with a better 1 s
+  number (562 vs 560); G14 3,061 vs 3,060/3,061 (tie with MERZ2004); G22 13,355 vs 13,351/13,312.
+* **Fairness caveat, stated because it is the biggest one:** `pt` used 8 OpenMP threads, MQLib used
+  1. Per core-second the margin shrinks to nothing on G14/G11, and it is still a loss on G1. The
+  comparison is equal *wall-clock*, which is what a caller experiences, not equal *work*.
+* **Coverage caveat:** MQLib ships dozens of heuristics plus a hyper-heuristic; the ones that set
+  many Gset records are tuned GRASP/ILS variants that were not run here. "Within 0.03% of BKS" is
+  the strong claim; "beats MQLib" is not supported by this section.
+
+### 16.6 Google OR-Tools CP-SAT: exact, and exact is not the same as good
+
+Model: `x_i in {0,1}` side per vertex, per edge a bool `z_e` forced to `x_u != x_v` by the four linear
+constraints, `maximize sum w_e z_e`. Partition model as in 16.4 (`min t`, `t >= +/-(sum a_i s_i)`).
+`num_workers` left at the CP-SAT default (8), `max_time_in_seconds` = 1 and 10.
+
+```
+partition 2024   @1s/10s: OPTIMAL E=-601708610 (equals the proven optimum)  <0.1 s
+partition 7      @1s/10s: OPTIMAL E=-525221576                              <0.1 s
+partition 12345  @1s/10s: OPTIMAL E=-572462224                              <0.1 s
+G11  @1s : FEASIBLE cut=434   (23.05% below BKS)  upper bound 662
+G11  @10s: OPTIMAL  cut=564   proven in 2.4 s     bound == 564
+G14  @1s : FEASIBLE cut=2768  (9.66% below BKS)   upper bound 4526
+G14  @10s: FEASIBLE cut=2944  (3.92% below BKS)   upper bound 3969
+```
+
+Three conclusions, and they do not point the same way:
+
+* **The internal fixture is easy, twice over.** HiGHS (1 thread) and CP-SAT (8 workers) both *prove*
+  all three `n = 200` partition optima in well under a second. This kills any "hard instance" framing
+  of sections 1-15 and is the reason 16.5/16.6 exist.
+* **CP-SAT upgrades one of our results from tie to theorem.** It proved 564 optimal on G11 in 2.4 s,
+  so qbsolve's `0.00%` hit on G11 is the true optimum, not a lucky equality with a known value.
+* **Exactness degrades fast with structure.** On planar G14, after 10 s CP-SAT's incumbent was 3.92%
+  below BKS and its bound 29.5% above it: neither solution nor proof. `pt` delivered 0.10% in the
+  same time with no proof at all. For an agent-facing tool that is the trade to advertise - and the
+  certificate exists precisely because the answer without proof can still be checked.
+
+Section 16 runs against third-party artifacts that are deliberately *not* vendored here: the Gset
+`.txt` files (public mirror `0816keisuke/max-cut-problem-benchmark`), MQLib (built with the flags in
+16.5), HiGHS 1.16 / OR-Tools via a Python venv. The driver was ~200 lines of Python that parses the
+instance, writes a qbsolve JSON task, and recomputes the objective from `best_solution`; it is not
+part of the repository because its correctness is not what is being claimed - the numbers are
+reproducible from the instance files and the commands above, and any reader is encouraged to score
+`best_solution` themselves rather than trust this file.

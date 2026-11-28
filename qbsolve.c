@@ -23,7 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define QB_VERSION "1.3"
+#define QB_VERSION "1.4"
 #define MAX_N 5000000
 #define MAX_EDGES 20000000
 #define MAX_INPUT (384 * 1024 * 1024)
@@ -4729,7 +4729,7 @@ static const char QB_TOOL_INPUT_SCHEMA[] =
     "},\"required\":[\"n\"]}";
 
 static const char QB_SERVER_INSTRUCTIONS[] =
-    "qbsolve 1.3 minimises Ising and QUBO objectives in one call; it is an anytime solver, so a "
+    "qbsolve 1.4 minimises Ising and QUBO objectives in one call; it is an anytime solver, so a "
     "budget never returns garbage. Ising convention: E(s)=sum_{i<j}J_ij s_i s_j + sum_i h_i s_i, "
     "s_i in {-1,+1}. QUBO: pass \"qubo\":[[u,v,w],...] with x_i in {0,1} instead of h/edges (the "
     "terms are w*x_u*x_v, and [u,u,w] is the linear term w*x_u); the solver maps it exactly with "

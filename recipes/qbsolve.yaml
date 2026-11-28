@@ -1,4 +1,4 @@
-version: "1.3.0"
+version: "1.4.0"
 title: "Ising/QUBO annealing (qbsolve)"
 description: >-
   Solves Ising / QUBO energy-minimisation problems with four engines (parallel tempering with

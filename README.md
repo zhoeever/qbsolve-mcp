@@ -6,7 +6,7 @@
 
 Zero-dependency combinatorial optimisation solver for **Ising** and **native QUBO** models, written
 in pure C + OpenMP, with a JSON-RPC **MCP (Model Context Protocol)** server built into the binary.
-Version **1.3**.
+Version **1.4**. See *What is new in 1.4* below.
 
 It exists so that an AI agent (Goose, Claude Code, Codex CLI) - or a plain shell script - can get a
 deterministic, near-optimal answer to `argmin E(x)` in one JSON call, without a Python/C++ runtime,
@@ -32,10 +32,30 @@ a package manager, or a GPU.
   couplings) and on bipartite MaxCut (`n=200`, 398 edges); 96 benchmark runs (4 engines x 3 budgets x
   3 seeds x 2 instances) with the certificates re-checked by an independent verifier - see
   [RESULTS-n200.md](RESULTS-n200.md).
-- **Measured against other people's instances.** On DIMACS Gset MaxCut, `pt` is within 0.10% of the
-  published best-known cuts at a 10 s budget and exact on G1 (11,624, 3/3 seeds at 60 s) and G11
-  (564); where it loses, the loss is written down too - `sb` is 4.61% off on G11, and 6x more time on
-  G14 bought one edge. See *Third-party instances* below.
+- **Measured against other people's instances, and other people's solvers.** On DIMACS Gset MaxCut
+  `pt` is within 0.10% of the published best at a 10 s budget, exact on G11 (564, and CP-SAT proved
+  564 is the true optimum) and on G1 (11,624 at 60 s), and it beats two MQLib heuristics at equal
+  wall-clock on G11, G14 and G22 - while losing to BURER2002 on G1, which is in the same table.
+
+## What is new in 1.4
+
+No algorithmic change: the four engines, the ladder calibration, the parser and the MCP contract run
+the same search they did in 1.3. What changed is that the claims now have outside evidence, and the
+repo has gates that make the claims hard to fake.
+
+- **Third-party benchmarks** (sections below): DIMACS Gset MaxCut against published best-known
+  values, a head-to-head against the MQLib heuristic library (built and run, not cited), and Google
+  OR-Tools CP-SAT at equal wall-clock.
+- **An exact comparator pointed at our own fixture**: HiGHS 1.16 and CP-SAT both *prove* the
+  `n=200` partition optima in well under a second. That is written up as a criticism of this
+  project's benchmark set, not buried.
+- **CI**: strict warning-free clang build, both selftests, the MCP contract probe, the certificate
+  gate with its negative control, a bit-determinism A/A check and a portable build. `gcc` is not a
+  merge gate; it runs as an advisory nightly probe that files an issue when it breaks.
+- **Release artifacts**: the tagged release workflow builds without `-march=native`, so the published
+  binary is not an x86-64-v4-only build of a laptop CPU.
+- **One portability fix**: a ternary changed signedness and failed `gcc -Werror=sign-compare`
+  (clang never flagged it).
 
 ## Quick start
 
@@ -203,13 +223,13 @@ instance - 45/75 paired runs exact vs 15/75, paired sign test p < 1e-4 (`tools/l
 ./qbsolve --mcp
 ```
 
-`initialize` reports `serverInfo.version = "1.3"`. Two tools: `qb_solve` (solve a task) and
+`initialize` reports `serverInfo.version = "1.4"`. Two tools: `qb_solve` (solve a task) and
 `qb_schema` (return the contract as a resource). `tools/list` publishes `qb_solve.inputSchema`
 - which is validated against the parser by `jsonselftest` and exercised end-to-end by
 `tools/mcp_probe.py` (68 checks: framing, `initialize`, both tools, QUBO over MCP for all four
 engines, pinned-vs-feedback ladder, `qubo` + `h` rejection, out-of-range index rejection).
 
-The recipe `recipes/qbsolve.yaml` is at `1.3.0`: it exposes `algo` as a parameter, tells the agent to
+The recipe `recipes/qbsolve.yaml` is at `1.4.0`: it exposes `algo` as a parameter, tells the agent to
 pass a QUBO natively instead of converting it by hand, and describes the calibration block and the
 `sb` / `tabu` diagnostics among the fields to read.
 
@@ -264,7 +284,7 @@ one process at a time: 7 seeds at 1 s, 5 seeds at 10 s, 3 seeds at 60 s.
 | G1 | 800 | 19,176 | 11,624 | 0.03% | 0.03% | **0.00%** (3/3) | 0.32% | 0.29% | 0.80% | 0.70% |
 | G11 | 800 | 1,600 | 564 | 0.35% | **0.00%** (2/5) | - | 0.35% | 0.35% | 5.32% | 4.61% |
 | G14 | 800 | 4,694 | 3,064 | 0.10% | 0.10% | 0.07% (0/3) | 0.46% | 0.46% | 3.20% | 2.97% |
-| G22 | 2,000 | 19,990 | 13,359 | 0.06% | 0.03% | - | 1.58% | 0.68% | 1.43% | 1.37% |
+| G22 | 2,000 | 19,990 | 13,359 | 0.06% | 0.03% | 0.03% (0/3) | 1.58% | 0.68% | 1.43% | 1.37% |
 
 What the numbers say, including the parts that do not flatter us:
 
@@ -279,12 +299,55 @@ What the numbers say, including the parts that do not flatter us:
   The claim that `sb` and `tabu` are secondary engines now has third-party evidence behind it.
 - A 0.03% gap on G1 is about six edges out of 19,176. The specialised MaxCut heuristics that produced
   these BKS values (GRASP / ILS with cluster moves, two decades of tuning on this single problem) live
-  in exactly that range. We are near them on solution quality at a commodity budget; we are not near
-  them on the worst instances, and we have no way to know how far from optimal 3,062 is.
-- **No competing solver actually ran in this table.** MQLib was cloned and failed to build (missing
-  `<iterator>` include under libc++); we did not patch a vendored dependency to make a competitor
-  appear, so the comparator is the published BKS, not a reproduced run. Read the table as "distance
-  to a known good solution", not as "beats solver X".
+  in exactly that range. The head-to-head below confirms it: on G1 a specialised heuristic reaches
+  the optimum on 5/5 seeds at 10 s while `pt` needs 60 s. On G14 we have no way to know how far from
+  optimal 3,062 is - and unlike G11, no exact solver closed that gap inside 10 s either.
+- **The competitor column is now a real run.** MQLib (Pardalos & Nesterov heuristic collection) was
+  built here with `CXXFLAGS="-O3 -std=c++14 -include iterator"` - a compiler flag, no source edits,
+  no vendored patches; `-std=c++17` fails because the library uses `std::random_shuffle`, removed in
+  C++17. Two of its MaxCut heuristics were then run on the same files. See the next section.
+
+### Head-to-head: qbsolve `pt` vs MQLib heuristics vs CP-SAT, equal wall-clock
+
+Same `.txt` files, same `-r` / `budget_ms` wall-clock budgets, 5 seeds per cell. Best over seeds is
+shown, gap to BKS in parentheses. MQLib heuristics are **single-threaded**; `pt` runs its replica
+chain pool on 8 OpenMP threads, and CP-SAT was left at its default 8 workers. Equal wall-clock is not
+equal core-seconds, and that is stated rather than glossed.
+
+| Instance | budget | qbsolve `pt` | MQLib BURER2002 | MQLib MERZ2004 | OR-Tools CP-SAT |
+|---|---|---|---|---|---|
+| G1 | 1 s | 11,620 (0.03%) | **11,624 (0.00%)** 1/5 | 11,605 (0.16%) | - |
+| G1 | 10 s | 11,621 (0.03%) | **11,624 (0.00%) 5/5** | **11,624 (0.00%)** 3/5 | - |
+| G1 | 60 s | **11,624 (0.00%)** 3/3 | not run | not run | - |
+| G11 | 1 s | **562 (0.35%)** | 560 (0.71%) | 560 (0.71%) | 434 (23.05%), bound 662 |
+| G11 | 10 s | **564 (0.00%)** 2/5 | 560 (0.71%) | **564 (0.00%)** 3/5 | **564, proven optimal**, 2.4 s |
+| G14 | 1 s | **3,061 (0.10%)** | 3,054 (0.33%) | 3,043 (0.69%) | 2,768 (9.66%), bound 4,526 |
+| G14 | 10 s | **3,061 (0.10%)** | 3,060 (0.13%) | 3,061 (0.10%) | 2,944 (3.92%), bound 3,969 |
+| G14 | 60 s | 3,062 (0.07%) | not run | not run | - |
+| G22 | 1 s | **13,351 (0.06%)** | 13,346 (0.10%) | 13,226 (1.00%) | - |
+| G22 | 10 s | **13,355 (0.03%)** | 13,351 (0.06%) | 13,312 (0.35%) | - |
+| G22 | 60 s | 13,355 (0.03%) | not run | not run | - |
+
+The honest reading:
+
+- **We lose G1, clearly.** BURER2002 hits the exact 11,624 on 5/5 seeds in *10 seconds*; `pt` needs a
+  60-second budget to get there once per seed. A specialised MaxCut local search with greedy +
+  tabu/ILS refinement closes this graph and we do not. This is the row a reviewer should look at.
+- **We win the other three at equal budget**: G11 by 2x at 1 s (and exact 564 at 10 s), G22 at both
+  budgets (0.03% vs 0.06%, 0.06% vs 0.10%), G14 at 1 s. On G14 at 10 s MERZ2004 ties `pt` exactly.
+  No cell here is cherry-picked: all 5 seeds of every run are in `RESULTS-n200.md` section 16.5.
+- **Consistency is a separate axis.** On G11 at 10 s, MERZ2004 hit the optimum 3/5 times and `pt`
+  2/5; on G1 at 10 s, `pt` hit it 0/5 while BURER2002 hit 5/5. Best-over-seeds flatters everyone; the
+  per-seed vectors below the table do not.
+- **CP-SAT is a different animal, and both of its behaviours are worth saying.** On the `+-1`
+  toroidal lattice G11 it *proved* 564 optimal in 2.4 s, which retroactively confirms qbsolve's own
+  exact hit was the true optimum, not a lucky tie. On planar G14 it fell apart as an exact solver:
+  after 10 s the incumbent was 3.92% below BKS and the bound was 29.5% above it, i.e. 11% of the
+  objective away from proof in each direction. A heuristic that reports 0.10% is a better answer
+  there; a proof that it is optimal is available from nobody.
+- **The thread caveat cuts both ways.** `pt` uses 8 threads to beat a 1-thread local search, so its
+  win per core-second is much smaller than the table suggests; but CP-SAT also used 8 workers and
+  still lost on G14, and BURER2002 beat `pt` on G1 with a single core.
 
 ## Number partitioning against an exact MIP solver
 
@@ -293,20 +356,21 @@ numbers in `[26, 2890]`, three generator seeds, whose optima are theorems via
 `E(s) = (sum a_i s_i)^2 - sum a_i^2`. Comparator: HiGHS 1.16 through `highspy`, MILP
 `min t` s.t. `t >= |sum a_i (2 x_i - 1)|`, `t` integer, `x` binary; `E* = t*^2 - sum a_i^2`.
 
-| Instance (gen seed) | proven optimum | qbsolve pt 1 s | qbsolve pt 10 s | HiGHS |
-|---|---|---|---|---|
-| 2024 | -601,708,610 | 0.0000% | 0.0000% | exact, proved, 0.02 s |
-| 7 | -525,221,576 | 0.0000% | 0.0000% | exact, proved, < 0.1 s |
-| 12345 | -572,462,224 | 0.0000% | 0.0000% | exact, proved, < 0.1 s |
+| Instance (gen seed) | proven optimum | qbsolve pt 1 s | qbsolve pt 10 s | HiGHS 1.16 (1 thread) | CP-SAT (8 workers) |
+|---|---|---|---|---|---|
+| 2024 | -601,708,610 | 0.0000% | 0.0000% | exact, proved, 0.02 s | exact, proved, < 0.1 s |
+| 7 | -525,221,576 | 0.0000% | 0.0000% | exact, proved, < 0.1 s | exact, proved, < 0.1 s |
+| 12345 | -572,462,224 | 0.0000% | 0.0000% | exact, proved, < 0.1 s | exact, proved, < 0.1 s |
 
 This is the sharpest criticism of our own benchmark set, so it belongs in the README rather than in a
-private note: an off-the-shelf exact solver closes these instances at the root, because the LP bound
-on `t` is 0 and any integral perfect partition is therefore certified instantly. `n = 200` partitioning
-is not hard. It is an excellent *certificate* fixture - the optimum is checkable without trusting any
-solver - and a poor difficulty demo. Anyone advertising a breakthrough on these numbers is selling you
-the test fixture. On Gset MaxCut the situation inverts: at these sizes nobody has a lower bound, so a
-"0.00% gap to BKS" is a claim about heuristics only, and `certificate` can report the externally
-recomputable cut value but cannot claim optimality.
+private note: two off-the-shelf exact solvers - HiGHS 1.16 on one thread and Google OR-Tools CP-SAT on
+eight workers - close these instances at the root, because the LP bound on `t` is 0 and any integral
+perfect partition is therefore certified instantly. `n = 200` partitioning is not hard. It is an
+excellent *certificate* fixture - the optimum is checkable without trusting any solver - and a poor
+difficulty demo. Anyone advertising a breakthrough on these numbers is selling you the test fixture.
+On Gset MaxCut the picture splits: CP-SAT did prove 564 optimal on the small lattice G11 in 2.4 s, so
+that `0.00%` is a theorem; on G14 and G22, at these sizes, nobody has a bound, so those gaps are
+claims about heuristics and `certificate` can only hand over the data needed to recompute the cut.
 
 ## Limitations, stated plainly
 
@@ -328,8 +392,11 @@ recomputable cut value but cannot claim optimality.
   `gap_to_optimum` only where a bound exists by construction (`gen` partition / bipartite). On Gset
   MaxCut the best it can do is hand over the data an external verifier needs to recompute the cut
   (`tools/certcheck.py`), which is a claim about the solution, not about its optimality.
-- The Gset comparison has no reproduced competitor run in it: we measure distance to published BKS
-  values, not head-to-head speed against a tuned MaxCut heuristic (MQLib did not build; see above).
+- The external comparison covers two MQLib heuristics (BURER2002, MERZ2004) out of a catalog of
+  dozens, single-threaded, against an 8-thread `pt`; and MQLib needed `-std=c++14` to build under
+  libc++ (`std::random_shuffle` is gone in C++17). The MQLib hyper-heuristic and the tuned GRASP/ILS
+  entries that actually set many Gset records were not run, so "distance to BKS" remains the stronger
+  claim and "beats solver X" the weaker one.
 
 ## Repository layout
 

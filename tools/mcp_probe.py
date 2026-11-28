@@ -80,7 +80,7 @@ def main():
     r = ask(p, 1)["result"]
     si = r["serverInfo"]
     check(si.get("name") == "qbsolve", "serverInfo.name == qbsolve")
-    check(si.get("version") == "1.3", 'serverInfo.version == "1.3" (got %r)' % si.get("version"))
+    check(si.get("version") == "1.4", 'serverInfo.version == "1.4" (got %r)' % si.get("version"))
     check(bool(si.get("title")), "serverInfo.title present")
     check("QUBO" in r.get("instructions", ""), "instructions mention QUBO")
     check("tabu" in r.get("instructions", "") and "simulated bifurcation" in
