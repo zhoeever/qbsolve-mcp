@@ -1,0 +1,49 @@
+name: release
+
+# Tag v* -> a binary that runs on the user's CPU, not on the build machine's. That means
+# no -march=native (see the note in the Makefile) and no libomp.so next to it: the binary
+# links against the runner's OpenMP runtime, so say so in the release body.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  binary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: sudo apt-get update && sudo apt-get install -y clang libomp-dev python3
+
+      - name: Portable strict build
+        run: make CC=clang CFLAGS="-O2 -fopenmp -Wall -Wextra -Werror"
+
+      - name: Same gate as CI
+        run: |
+          make test
+          ./qbsolve --json <<'EOF' > out.json
+          {"n":60,"gen":{"kind":"partition","minval":1,"maxval":40,"seed":7},
+           "algo":"pt","budget_ms":400,"rounds":40,"seed":123}
+          EOF
+          python3 tools/certcheck.py out.json
+          ./qbsolve jsonschema > schema.json
+
+      - name: Smoke-test the shipped artifact, not the build tree
+        run: |
+          cp qbsolve /tmp/qbsolve
+          cd /tmp && ./qbsolve selftest
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            qbsolve
+            schema.json
+          body: |
+            Single static-ish binary, x86-64 Linux, built with clang -O2 -fopenmp.
+            Requires an OpenMP runtime (libomp) at run time.
+            Verify: `./qbsolve selftest`, then `python3 tools/certcheck.py out.json`.

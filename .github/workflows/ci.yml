@@ -1,0 +1,107 @@
+name: build + verify
+
+# The gate mirrors the project's own claims: strict warning-free build, the C selftests, the
+# text-hygiene and MCP contract probes, and the two properties the docs promise an agent:
+# a certificate that an INDEPENDENT checker rejects when tampered with, and bit-identical
+# output for rounds > 0. Deliberately absent: performance assertions. GitHub runners are
+# shared, so a throughput threshold here would be noise, not a test.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays: catch toolchain drift on an otherwise quiet repo
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [clang, gcc]
+    continue-on-error: ${{ matrix.cc == 'gcc' }} # clang is the tested compiler
+    name: ${{ matrix.cc }} strict build + certificate gate
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.cc }} libomp-dev python3
+
+      - name: Build (-Wall -Wextra -Werror)
+        run: |
+          make CC=${{ matrix.cc }} \
+            CFLAGS="-O2 -march=native -fopenmp -Wall -Wextra -Werror"
+
+      - name: Selftests (deltaE, JSON, invariants vs exact references)
+        run: make test
+
+      - name: Hygiene + MCP contract probe
+        run: make check
+
+      - name: Solve a task with a provable optimum
+        run: |
+          cat > task.json <<'EOF'
+          {"n":60,"gen":{"kind":"partition","minval":1,"maxval":40,"seed":7},
+           "algo":"pt","budget_ms":400,"rounds":40,"seed":123}
+          EOF
+          ./qbsolve --json < task.json > out.json
+          python3 -c 'import json;d=json.load(open("out.json"));c=d["certificate"];
+          assert d["ok"] and c["attained"] and c["gap_to_optimum"]==0, d'
+
+      - name: Independent certificate check (trusts only best_solution)
+        run: python3 tools/certcheck.py out.json
+
+      - name: Negative control - a tampered answer MUST be rejected
+        # Without this step the previous one proves nothing: a verifier that accepts
+        # everything also accepts a wrong answer.
+        run: |
+          python3 - <<'EOF'
+          import json
+          d = json.load(open("out.json"))
+          key = "best_solution" if isinstance(d.get("best_solution"), list) else None
+          if key is None:
+              d["solutions"][0]["spins"][0] *= -1
+          else:
+              d[key][0] *= -1
+          json.dump(d, open("bad.json", "w"))
+          EOF
+          if python3 tools/certcheck.py bad.json; then
+            echo "FAIL: certcheck accepted a tampered solution" && exit 1
+          else
+            echo "OK: tampered solution rejected"
+          fi
+
+      - name: Determinism - two runs, rounds > 0, must be bit-identical
+        run: |
+          ./qbsolve --json < task.json > out2.json
+          python3 - <<'EOF'
+          import json
+          a, b = json.load(open("out.json")), json.load(open("out2.json"))
+          for d in a, b:
+              for k in [k for k in d if "per_sec" in k or k.endswith("_ms")]:
+                  d.pop(k)
+          assert a == b, "same task + same seed changed between runs"
+          print("OK: deterministic")
+          EOF
+
+      - name: Portable build for distributed binaries (no -march=native)
+        run: |
+          make clean
+          make CC=${{ matrix.cc }} CFLAGS="-O2 -fopenmp -Wall -Wextra -Werror"
+          ./qbsolve selftest
+          cp qbsolve qbsolve-${{ matrix.cc }}-portable
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qbsolve-${{ matrix.cc }}-portable
+          path: qbsolve-${{ matrix.cc }}-portable
