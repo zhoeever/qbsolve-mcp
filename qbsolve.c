@@ -3711,7 +3711,8 @@ static int run_json_dom(JVal *root, FILE *out) { // the caller frees root
   fprintf(out,
           ", \"weight_storage\": \"float32 CSR (weights %g..%g rounded to float)\", \"input_edges\": "
           "%zu}",
-          st.wmax, -st.wmax, je ? je->nitem : (jq ? jq->nitem : (gc.used ? gc.m_gen : 0)));
+          st.wmax, -st.wmax,
+          je ? je->nitem : (jq ? jq->nitem : (gc.used ? (size_t)gc.m_gen : (size_t)0)));
   fputs(",\n", out);
 
   if (gc.used) {

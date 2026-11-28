@@ -39,8 +39,14 @@ jobs:
 
       - name: Build (-Wall -Wextra -Werror)
         run: |
-          make CC=${{ matrix.cc }} \
-            CFLAGS="-O2 -march=native -fopenmp -Wall -Wextra -Werror"
+          if [ "${{ matrix.cc }}" = gcc ]; then
+            # Portability row. No -march=native: on the runner CPU gcc emits its own
+            # -mavx10.1 alias notes, and this row exists to check the code, not gcc's
+            # option migration. clang stays on the native flags the README benchmarks use.
+            make CC=gcc CFLAGS="-O2 -fopenmp -Wall -Wextra -Werror"
+          else
+            make CC=clang CFLAGS="-O2 -march=native -fopenmp -Wall -Wextra -Werror"
+          fi
 
       - name: Selftests (deltaE, JSON, invariants vs exact references)
         run: make test
