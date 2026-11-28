@@ -1,7 +1,7 @@
 # qbsolve-mcp
 
 [![build + verify](https://github.com/zhoeever/qbsolve-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/zhoeever/qbsolve-mcp/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/zhoeever/qbsolve-mcp)](https://github.com/zhoeever/qbsolve-mcp/releases)
+[![release](https://img.shields.io/github/v/tag/zhoeever/qbsolve-mcp?label=release)](https://github.com/zhoeever/qbsolve-mcp/releases)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Zero-dependency combinatorial optimisation solver for **Ising** and **native QUBO** models, written
@@ -110,7 +110,7 @@ EOF
 
 ```json
 {
-  "ok": true, "n": 10, "engine": "qbsolve 1.3", "algo": "pt",
+  "ok": true, "n": 10, "engine": "qbsolve 1.4", "algo": "pt",
   "best_energy": -18.75,
   "qubo_energy": -24.75,
   "best_x": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
