@@ -38,7 +38,7 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y ${{ matrix.cc }} libomp-dev python3
+          sudo apt-get install -y ${{ matrix.cc }} libomp-dev python3 cmake ninja-build xz-utils
 
       - name: Build (-Wall -Wextra -Werror)
         run: |
@@ -96,11 +96,20 @@ jobs:
           print("OK: deterministic")
           EOF
 
-      - name: Portable build for distributed binaries (no -march=native)
+      - name: Portable build for distributed binaries (no -march=native, static OpenMP)
         run: |
           make clean
-          make CC=${{ matrix.cc }} CFLAGS="-O2 -fopenmp -Wall -Wextra -Werror"
+          eval "$(tools/omp-static.sh)"
+          make CC=${{ matrix.cc }} CFLAGS="-O2 -Wall -Wextra -Werror ${QB_STATIC_OMP_CFLAGS}"
           ./qbsolve selftest
+          # The claim under test is that the distributed binary carries its own OpenMP runtime.
+          # Assert it here rather than trusting the build line: if the flag ever stops applying,
+          # this goes red instead of shipping an artifact that 404s on a user's machine.
+          if readelf -d qbsolve | grep -E 'NEEDED.*(libomp|libgomp)'; then
+            echo "FAIL: portable binary still needs an external OpenMP runtime" && exit 1
+          fi
+          echo "NEEDED of the portable artifact:"
+          readelf -d qbsolve | grep NEEDED
           cp qbsolve qbsolve-${{ matrix.cc }}-portable
 
       - uses: actions/upload-artifact@v4

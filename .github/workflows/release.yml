@@ -1,8 +1,11 @@
 name: release
 
-# Tag v* -> a binary that runs on the user's CPU, not on the build machine's. That means
-# no -march=native (see the note in the Makefile) and no libomp.so next to it: the binary
-# links against the runner's OpenMP runtime, so say so in the release body.
+# Tag v* -> a binary that runs on the user's machine, not on the build machine's. Two things
+# follow. No -march=native (see the note in the Makefile), because that produces an x86-64-v4
+# binary that illegal-instructions on older CPUs. And no external libomp: no distro package
+# ships a static libomp.a, so tools/omp-static.sh builds the OpenMP runtime from the pinned,
+# checksummed upstream tarball and the release links against that. A step then asserts with
+# readelf that the artifact really has no libomp NEEDED entry, so the claim cannot rot silently.
 
 on:
   push:
@@ -18,10 +21,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - run: sudo apt-get update && sudo apt-get install -y clang libomp-dev python3
+      - run: sudo apt-get update && sudo apt-get install -y clang libomp-dev python3 cmake ninja-build xz-utils
 
       - name: Portable strict build
-        run: make CC=clang CFLAGS="-O2 -fopenmp -Wall -Wextra -Werror"
+        run: |
+          eval "$(tools/omp-static.sh)"
+          make CC=clang CFLAGS="-O2 -Wall -Wextra -Werror ${QB_STATIC_OMP_CFLAGS}"
+
+      - name: The artifact must not need an external OpenMP runtime
+        run: |
+          if readelf -d qbsolve | grep -E 'NEEDED.*(libomp|libgomp)'; then
+            echo "FAIL: refusing to publish a binary that needs libomp at run time" && exit 1
+          fi
+          readelf -d qbsolve | grep NEEDED
 
       - name: Same gate as CI
         run: |
@@ -46,6 +58,11 @@ jobs:
             qbsolve
             schema.json
           body: |
-            Single static-ish binary, x86-64 Linux, built with clang -O2 -fopenmp.
-            Requires an OpenMP runtime (libomp) at run time.
+            Single x86-64 Linux binary, built with clang -O2 and a **statically linked
+            OpenMP runtime** (`-static-openmp`): `readelf -d` shows only `libc.so.6` and
+            `libm.so.6`, so no separate libomp install is required. CI asserts this and
+            refuses to publish if it regresses.
+            Built without `-march=native`, so it runs on any x86-64, not just the runner's CPU.
+            Still glibc-based: it inherits the runner's glibc floor (Ubuntu 24.04, glibc 2.39),
+            so very old distributions need `make` from source instead.
             Verify: `./qbsolve selftest`, then `python3 tools/certcheck.py out.json`.

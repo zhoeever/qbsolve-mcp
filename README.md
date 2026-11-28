@@ -15,7 +15,8 @@ a package manager, or a GPU.
 ## Highlights
 
 - **Single file, zero external dependencies.** `qbsolve.c` only; built-in JSON parser/serializer and
-  MCP `stdio` server. Links against `libc`, `libm`, `libomp` and nothing else.
+  MCP `stdio` server. The published binary links against `libc` and `libm` and nothing else - the
+  OpenMP runtime is linked statically, so there is no `libomp` to install.
 - **Warning-free strict build.** `clang -O2 -march=native -fopenmp -Wall -Wextra -Werror` compiles
   clean; the same command is the whole `Makefile`.
 - **Four engines behind one field** (`algo`): `pt` parallel tempering (default), `sa` annealing,
@@ -53,7 +54,12 @@ repo has gates that make the claims hard to fake.
   gate with its negative control, a bit-determinism A/A check and a portable build. `gcc` is not a
   merge gate; it runs as an advisory nightly probe that files an issue when it breaks.
 - **Release artifacts**: the tagged release workflow builds without `-march=native`, so the published
-  binary is not an x86-64-v4-only build of a laptop CPU.
+  binary is not an x86-64-v4-only build of a laptop CPU, and it links the OpenMP runtime
+  statically. No distro ships a static `libomp.a`, so `tools/omp-static.sh` builds it from the
+  pinned, checksummed upstream tarball; a CI step then asserts with `readelf -d` that the artifact
+  needs only `libc.so.6` and `libm.so.6`. The previous release binary carried a `libomp.so.5`
+  dependency and would not start on a machine whose OpenMP runtime has a different soname - which
+  includes the machine this project is developed on.
 - **One portability fix**: a ternary changed signedness and failed `gcc -Werror=sign-compare`
   (clang never flagged it).
 
@@ -63,6 +69,22 @@ repo has gates that make the claims hard to fake.
 make
 make test          # selftest + jsonselftest (the C suites)
 make check         # + the text-hygiene gate and the end-to-end MCP probe
+```
+
+Or skip the build: the release asset is a single x86-64 Linux binary with OpenMP linked in,
+requiring nothing but glibc.
+
+```bash
+curl -sL -o qbsolve https://github.com/zhoeever/qbsolve-mcp/releases/download/v1.4.0/qbsolve
+chmod +x qbsolve && ./qbsolve selftest
+```
+
+To build that same self-contained artifact yourself:
+
+```bash
+eval "$(tools/omp-static.sh)"   # fetches + verifies + builds a static libomp.a
+make CFLAGS="-O2 -Wall -Wextra -Werror ${QB_STATIC_OMP_CFLAGS}"
+readelf -d qbsolve | grep NEEDED   # libc.so.6, libm.so.6 - and no libomp
 ```
 
 Everything is one JSON object on stdin, one JSON object on stdout:
