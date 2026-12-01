@@ -1,7 +1,7 @@
 # qbsolve-mcp
 
 [![build + verify](https://github.com/zhoeever/qbsolve-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/zhoeever/qbsolve-mcp/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/tag/zhoeever/qbsolve-mcp?label=release)](https://github.com/zhoeever/qbsolve-mcp/releases)
+[![release](https://img.shields.io/github/v/tag/zhoeever/qbsolve-mcp?label=release)](https://github.com/zhoeever/qbsolve-mcp/releases) [![ORCID](https://shields.io)](https://orcid.org)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Zero-dependency combinatorial optimisation solver for **Ising** and **native QUBO** models, written
