@@ -1,8 +1,8 @@
 # qbsolve-mcp
 
 [![build + verify](https://github.com/zhoeever/qbsolve-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/zhoeever/qbsolve-mcp/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/tag/zhoeever/qbsolve-mcp?label=release)](https://github.com/zhoeever/qbsolve-mcp/releases) [![ORCID](https://shields.io)](https://orcid.org)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![release](https://img.shields.io/github/v/tag/zhoeever/qbsolve-mcp?label=release)](https://github.com/zhoeever/qbsolve-mcp/releases)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![ORCID](https://shields.io)](https://orcid.org/0009-0002-2146-8895)
 
 Zero-dependency combinatorial optimisation solver for **Ising** and **native QUBO** models, written
 in pure C + OpenMP, with a JSON-RPC **MCP (Model Context Protocol)** server built into the binary.
